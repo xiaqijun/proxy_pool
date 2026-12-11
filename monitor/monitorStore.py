@@ -49,6 +49,21 @@ CREATE TABLE IF NOT EXISTS gateway_stats (
     latency_max INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS gateway_upstreams (
+    minute INTEGER NOT NULL,
+    proxy TEXT NOT NULL DEFAULT '',
+    depth INTEGER NOT NULL DEFAULT 1,
+    first_hop TEXT NOT NULL DEFAULT '',
+    requests INTEGER NOT NULL DEFAULT 0,
+    success INTEGER NOT NULL DEFAULT 0,
+    errors INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    latency_sum INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (minute, proxy)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gateway_upstreams_minute ON gateway_upstreams(minute);
+
 CREATE TABLE IF NOT EXISTS waf_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -85,6 +100,20 @@ ON CONFLICT(minute) DO UPDATE SET
     retries = retries + excluded.retries,
     latency_sum = latency_sum + excluded.latency_sum,
     latency_max = MAX(latency_max, excluded.latency_max)
+"""
+
+UPSERT_GATEWAY_UPSTREAMS = """
+INSERT INTO gateway_upstreams (
+    minute, proxy, depth, first_hop, requests, success, errors, blocked, latency_sum
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(minute, proxy) DO UPDATE SET
+    depth = excluded.depth,
+    first_hop = excluded.first_hop,
+    requests = requests + excluded.requests,
+    success = success + excluded.success,
+    errors = errors + excluded.errors,
+    blocked = blocked + excluded.blocked,
+    latency_sum = latency_sum + excluded.latency_sum
 """
 
 UPSERT_SNAPSHOT = """
@@ -179,10 +208,15 @@ class MonitorStore(withMetaclass(Singleton)):
         if not self._ensureReady():
             return
 
+        # 上游标签可能为多级链路，如 "a:1 > b:2"；据此统计级数与第一级
+        label = str(proxy or "")[:256]
+        hop_parts = [part.strip() for part in label.split(" > ") if part.strip()]
         event = {
             "ts": int(time.time()),
             "target": str(target or "")[:2048],
-            "proxy": str(proxy or "")[:256],
+            "proxy": label,
+            "depth": max(len(hop_parts), 1),
+            "first_hop": hop_parts[0][:128] if hop_parts else "",
             "status": int(status or 0),
             "success": bool(success),
             "retries": max(int(retries or 0), 0),
@@ -248,6 +282,7 @@ class MonitorStore(withMetaclass(Singleton)):
 
     def _flushBatch(self, batch):
         stats = {}
+        upstreams = {}
         waf_rows = []
 
         for event in batch:
@@ -271,6 +306,22 @@ class MonitorStore(withMetaclass(Singleton)):
             row["latency_sum"] += event["latency_ms"]
             row["latency_max"] = max(row["latency_max"], event["latency_ms"])
 
+            # 上游/链路维度统计（空标签表示没有选中上游，不计入链路统计）
+            if event["proxy"]:
+                upstream = upstreams.setdefault((minute, event["proxy"]), {
+                    "depth": event["depth"], "first_hop": event["first_hop"],
+                    "requests": 0, "success": 0, "errors": 0, "blocked": 0,
+                    "latency_sum": 0,
+                })
+                upstream["requests"] += 1
+                if event["success"]:
+                    upstream["success"] += 1
+                elif not event["blocked"]:
+                    upstream["errors"] += 1
+                if event["blocked"]:
+                    upstream["blocked"] += 1
+                upstream["latency_sum"] += event["latency_ms"]
+
             for hit in event["waf_hits"]:
                 waf_rows.append((
                     event["ts"],
@@ -293,6 +344,14 @@ class MonitorStore(withMetaclass(Singleton)):
                     for minute, data in stats.items()
                 ]
                 conn.executemany(UPSERT_GATEWAY_STATS, rows)
+                if upstreams:
+                    upstream_rows = [
+                        (minute, proxy, data["depth"], data["first_hop"],
+                         data["requests"], data["success"], data["errors"],
+                         data["blocked"], data["latency_sum"])
+                        for (minute, proxy), data in upstreams.items()
+                    ]
+                    conn.executemany(UPSERT_GATEWAY_UPSTREAMS, upstream_rows)
                 if waf_rows:
                     conn.executemany(INSERT_WAF_EVENT, waf_rows)
                 conn.commit()
@@ -468,6 +527,116 @@ class MonitorStore(withMetaclass(Singleton)):
             self.log.warning("Read gateway series failed: %s" % error, exc_info=True)
             return []
 
+    @staticmethod
+    def _withRates(row):
+        """给统计行补充成功率/平均延迟，并移除原始 latency_sum"""
+        requests = row.get("requests", 0) or 0
+        latency_sum = row.pop("latency_sum", 0) or 0
+        if requests:
+            row["success_rate"] = round(
+                (row.get("success", 0) or 0) * 100.0 / requests, 2)
+            row["avg_latency_ms"] = round(latency_sum * 1.0 / requests, 2)
+        else:
+            row["success_rate"] = 0.0
+            row["avg_latency_ms"] = 0.0
+        return row
+
+    def getChainStats(self, hours=24, top=10):
+        """
+        多级代理链统计
+
+        返回级数分布、Top 链路与第一级使用情况，数据仅包含已选中上游的请求。
+        """
+        empty = {
+            "requests": 0, "success": 0, "errors": 0, "blocked": 0,
+            "success_rate": 0.0, "avg_latency_ms": 0.0, "avg_depth": 0.0,
+            "depths": [], "top": [], "first_hops": [],
+        }
+        if not self._ensureReady():
+            return empty
+
+        since_minute = int((time.time() - max(int(hours), 1) * 3600) // 60)
+        limit = max(int(top), 1)
+        try:
+            conn = self._connect()
+            try:
+                totals = conn.execute(
+                    "SELECT "
+                    "COALESCE(SUM(requests), 0) AS requests, "
+                    "COALESCE(SUM(success), 0) AS success, "
+                    "COALESCE(SUM(errors), 0) AS errors, "
+                    "COALESCE(SUM(blocked), 0) AS blocked, "
+                    "COALESCE(SUM(latency_sum), 0) AS latency_sum, "
+                    "COALESCE(SUM(depth * requests), 0) AS depth_weight "
+                    "FROM gateway_upstreams WHERE minute >= ?",
+                    (since_minute,),
+                ).fetchone()
+
+                result = {
+                    "requests": totals["requests"] or 0,
+                    "success": totals["success"] or 0,
+                    "errors": totals["errors"] or 0,
+                    "blocked": totals["blocked"] or 0,
+                }
+                requests = result["requests"]
+                if requests:
+                    result["success_rate"] = round(
+                        result["success"] * 100.0 / requests, 2)
+                    result["avg_latency_ms"] = round(
+                        (totals["latency_sum"] or 0) * 1.0 / requests, 2)
+                    result["avg_depth"] = round(
+                        (totals["depth_weight"] or 0) * 1.0 / requests, 2)
+                else:
+                    result["success_rate"] = 0.0
+                    result["avg_latency_ms"] = 0.0
+                    result["avg_depth"] = 0.0
+
+                depth_rows = conn.execute(
+                    "SELECT depth, "
+                    "COALESCE(SUM(requests), 0) AS requests, "
+                    "COALESCE(SUM(success), 0) AS success, "
+                    "COALESCE(SUM(errors), 0) AS errors, "
+                    "COALESCE(SUM(blocked), 0) AS blocked, "
+                    "COALESCE(SUM(latency_sum), 0) AS latency_sum "
+                    "FROM gateway_upstreams WHERE minute >= ? "
+                    "GROUP BY depth ORDER BY depth ASC",
+                    (since_minute,),
+                ).fetchall()
+                result["depths"] = [self._withRates(dict(row)) for row in depth_rows]
+
+                top_rows = conn.execute(
+                    "SELECT proxy, depth, first_hop, "
+                    "COALESCE(SUM(requests), 0) AS requests, "
+                    "COALESCE(SUM(success), 0) AS success, "
+                    "COALESCE(SUM(errors), 0) AS errors, "
+                    "COALESCE(SUM(blocked), 0) AS blocked, "
+                    "COALESCE(SUM(latency_sum), 0) AS latency_sum "
+                    "FROM gateway_upstreams WHERE minute >= ? "
+                    "GROUP BY proxy, depth, first_hop "
+                    "ORDER BY requests DESC LIMIT ?",
+                    (since_minute, limit),
+                ).fetchall()
+                result["top"] = [self._withRates(dict(row)) for row in top_rows]
+
+                hop_rows = conn.execute(
+                    "SELECT first_hop, "
+                    "COALESCE(SUM(requests), 0) AS requests, "
+                    "COALESCE(SUM(success), 0) AS success, "
+                    "COALESCE(SUM(errors), 0) AS errors, "
+                    "COALESCE(SUM(blocked), 0) AS blocked, "
+                    "COALESCE(SUM(latency_sum), 0) AS latency_sum "
+                    "FROM gateway_upstreams WHERE minute >= ? AND first_hop != '' "
+                    "GROUP BY first_hop ORDER BY requests DESC LIMIT ?",
+                    (since_minute, limit),
+                ).fetchall()
+                result["first_hops"] = [self._withRates(dict(row)) for row in hop_rows]
+                return result
+            finally:
+                conn.close()
+        except Exception as error:
+            self.log.warning("Read chain stats failed: %s" % error, exc_info=True)
+            return empty
+
     def getWafRuleCounts(self, hours=24):
         if not self._ensureReady():
             return []
@@ -600,6 +769,7 @@ class MonitorStore(withMetaclass(Singleton)):
             try:
                 conn.execute("DELETE FROM proxy_snapshots WHERE minute < ?", (minute_cutoff,))
                 conn.execute("DELETE FROM gateway_stats WHERE minute < ?", (minute_cutoff,))
+                conn.execute("DELETE FROM gateway_upstreams WHERE minute < ?", (minute_cutoff,))
                 conn.execute("DELETE FROM waf_events WHERE ts < ?", (cutoff,))
                 conn.commit()
             finally:

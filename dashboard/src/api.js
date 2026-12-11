@@ -53,6 +53,8 @@ export const api = {
       body: JSON.stringify({ proxy }),
     }),
   waf: (hours = 24) => request(`/dashboard/api/waf?hours=${hours}`),
+  chains: (hours = 24, top = 10) =>
+    request(`/dashboard/api/chains?hours=${hours}&top=${top}`),
   config: () => request("/dashboard/api/config"),
   setStrategy: (strategy) =>
     request("/dashboard/api/strategy", {

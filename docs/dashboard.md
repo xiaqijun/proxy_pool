@@ -87,12 +87,25 @@ MONITOR_AUTH_PASSWORD=your-strong-password
 - WAF 类型分布
 - 最近 WAF 事件（时间、规则、分数、目标、代理、是否重试/最终拦截）
 
+### 代理链统计
+
+工作台会把网关请求按上游链路聚合统计（包括单级代理与多级代理链）：
+
+- 链路请求总量、多级请求占比、平均级数
+- 按级数分布（单级 / 2 级 / 3 级…）的请求量、成功率、平均延迟
+- Top 链路排行（完整链路标签、级数、请求量、成功率、平均延迟）
+- 第一级使用情况（哪个机场节点或代理作为第一跳、请求量、成功率）
+- 策略与配置面板会展示当前多级代理开关、逐级策略与逐级来源配置
+
+数据来自网关指标中的上游标签（如 `机场节点 > 免费代理`），保留天数与其它指标一致。接口：`GET /dashboard/api/chains?hours=24&top=10`。
+
 ### 策略与配置
 
 - 查看当前生效策略、配置默认策略、运行时覆盖
 - 在线切换 `random` / `round_robin` / `weighted`
 - 恢复配置默认策略
 - 查看网关地址、重试、超时、WAF 阈值、请求体重放上限、指标保留天数等配置
+- 查看多级代理开关、逐级策略（`GATEWAY_CHAIN_HOP_STRATEGIES`）与逐级来源（`GATEWAY_CHAIN_HOP_SOURCES`）
 
 运行时策略覆盖写入 SQLite，API 和网关进程会在约 2 秒内生效。
 
@@ -106,6 +119,7 @@ MONITOR_DB_PATH = "data/monitor.db"
 
 - 默认相对于项目根目录；
 - 多进程（API、scheduler、gateway）通过同一个 SQLite 文件共享指标；
+- 网关指标按分钟聚合，同时按上游标签（单级代理或 `代理1 > 代理2` 链路）聚合到 `gateway_upstreams` 表，用于代理链统计；
 - 使用 WAL 模式，写指标不会阻塞代理转发；
 - 监控写入失败会被忽略，不影响代理池和网关主流程；
 - Docker 部署时建议把 `data/` 挂载为持久卷。
@@ -138,6 +152,7 @@ MONITOR_DB_PATH = "data/monitor.db"
 | `/dashboard/api/proxies/delete` | POST | 删除代理 |
 | `/dashboard/api/trends` | GET | 代理池和网关趋势 |
 | `/dashboard/api/waf` | GET | WAF 规则统计和最近事件 |
+| `/dashboard/api/chains` | GET | 代理链统计（级数分布 / Top 链路 / 第一级使用） |
 | `/dashboard/api/config` | GET | 配置摘要 |
 | `/dashboard/api/strategy` | POST | 设置或重置运行时策略 |
 | `/dashboard/api/health` | GET | 工作台存储健康状态 |

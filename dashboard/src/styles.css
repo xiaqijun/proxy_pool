@@ -820,3 +820,119 @@ code,
     font-size: 23px;
   }
 }
+
+/* ---------- 代理链统计 ---------- */
+
+.chain-panel .panel-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.chain-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.chain-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 72px;
+}
+
+.chain-metric span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chain-metric strong {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.chain-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.chain-block {
+  min-width: 0;
+}
+
+.chain-block h3 {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.chain-depth-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 118px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.chain-depth-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chain-depth-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.chain-depth-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.55), var(--cyan));
+}
+
+.chain-depth-count {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.chain-depth-count em {
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.chain-table-wrap {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.chain-hops {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.chain-hop-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.12);
+  padding-bottom: 6px;
+}
+
+.chain-hop-row:last-child {
+  border-bottom: none;
+}
+
+@media (max-width: 1200px) {
+  .chain-grid {
+    grid-template-columns: 1fr;
+  }
+}

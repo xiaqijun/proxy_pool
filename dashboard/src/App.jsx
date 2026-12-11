@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import ChainPanel from "./components/ChainPanel";
 import ConfigPanel from "./components/ConfigPanel";
 import Login from "./components/Login";
 import ProxyTable from "./components/ProxyTable";
@@ -185,6 +186,7 @@ export default function App() {
       setOverview((previous) => ({
         ...(previous || {}),
         gateway: data.gateway,
+        chains: data.chains,
         generated_at: data.generated_at,
       }));
     });
@@ -415,6 +417,8 @@ export default function App() {
             />
           </div>
         </section>
+
+        <ChainPanel data={overview?.chains} />
 
         <section className="two-column">
           <WafPanel data={wafData || overview?.waf} />

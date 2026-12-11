@@ -179,6 +179,14 @@ def _configSummary(store=None):
             "custom_keywords": len(conf.wafCustomKeywords),
             "custom_status": conf.wafCustomStatus,
         },
+        "chain": {
+            "enabled": conf.gatewayChainEnabled,
+            "max": conf.gatewayChainMax,
+            "random": conf.gatewayChainRandom,
+            "prefer_airport": conf.gatewayChainPreferAirport,
+            "hop_strategies": conf.gatewayChainHopStrategies,
+            "hop_sources": conf.gatewayChainHopSources,
+        },
         "monitor": {
             "enabled": conf.monitorEnabled,
             "retention_days": conf.monitorRetentionDays,
@@ -277,6 +285,7 @@ def _eventStream(handler, store):
             # 网关指标 1 秒推送一次
             yield _sseEvent("gateway", {
                 "gateway": store.getGatewaySummary(24),
+                "chains": store.getChainStats(24),
                 "generated_at": int(now),
             })
 
@@ -416,6 +425,7 @@ def overview():
         "code": 0,
         "pool": _poolStats(proxies),
         "gateway": store.getGatewaySummary(24),
+        "chains": store.getChainStats(24),
         "waf": {
             "rules_24h": store.getWafRuleCounts(24),
             "recent": store.getRecentWafEvents(10),
@@ -565,6 +575,25 @@ def waf():
         "hours": hours,
         "rules": store.getWafRuleCounts(hours),
         "recent": store.getRecentWafEvents(20),
+    }
+
+
+@monitor_bp.route("/api/chains")
+@login_required
+def chains():
+    store = MonitorStore()
+    if not store.enabled:
+        return _monitorDisabled()
+    hours = _clampHours(request.args.get("hours", 24))
+    top = request.args.get("top", 10)
+    try:
+        top = min(max(int(top), 1), 50)
+    except (TypeError, ValueError):
+        top = 10
+    return {
+        "code": 0,
+        "hours": hours,
+        "chains": store.getChainStats(hours, top=top),
     }
 
 

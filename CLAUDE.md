@@ -41,7 +41,7 @@ tests/
 │   ├── test_airport_subscription.py # 机场订阅解析（ss/vmess/trojan/vless/hysteria2/base64/Clash）
 │   ├── test_airport_manager.py # sing-box 配置生成、进程与端口管理
 │   ├── test_airport_installer.py # sing-box 下载安装
-│   ├── test_monitor_store.py # 监控 SQLite 快照/网关指标/WAF/策略
+│   ├── test_monitor_store.py # 监控 SQLite 快照/网关指标/代理链统计/WAF/策略
 │   ├── test_fetcher_sources.py # 各 HTTPS/SOCKS5 代理源 fetch 逻辑
 │   └── test_fetch.py        # 采集入口（机场节点同步 + 插件源归一化/发现）
 ├── api/                     # Flask 测试客户端，mock ProxyHandler
@@ -87,7 +87,7 @@ tests/
   - 服务运行在 `HOST:PORT`（默认 `0.0.0.0:5010`），配置来自 `setting.py`。
 - **代理网关** (`gateway/proxyGateway.py`)：基于 asyncio 的稳定代理入口，客户端把 `GATEWAY_HOST:GATEWAY_PORT`（默认 `0.0.0.0:5011`）当 HTTP 代理使用。上游支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理：普通请求转发绝对 URI，HTTPS 通过 CONNECT 隧道，SOCKS 上游先完成握手（SOCKS5 支持用户名密码认证）；每个请求按 `GATEWAY_STRATEGY` 选择上游代理，连接失败或 WAF 拦截时最多重试 `GATEWAY_RETRY` 次。开启 `GATEWAY_CHAIN_ENABLED` 后支持多级代理链（客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数 `GATEWAY_CHAIN_MAX`，可随机、可优先机场节点），按 `GATEWAY_STRIP_HEADERS` 剥离匿名化相关请求头。可选 `GATEWAY_AUTH` Basic 认证，并允许用 `策略名:password` 作为认证信息临时切换策略。
 - **WAF 检测** (`helper/waf.py`)：对普通 HTTP 响应做指纹评分检测，内置 Cloudflare、Akamai、AWS WAF、Imperva、Sucuri、F5、ModSecurity、阿里云、腾讯云、百度云加速、安全狗等规则，并支持自定义响应头/关键词/状态码。命中后网关自动切换代理；所有代理都被拦截时返回最后一次 WAF 响应并附加 `X-ProxyPool-WAF` 头。HTTPS CONNECT 隧道不可检测。
-- **监控工作台** (`monitor/`)：`monitorStore.py` 使用 SQLite 存储代理池快照、网关指标、WAF 事件和运行时策略；`monitorApi.py` 提供 `/dashboard/` 页面和 `/dashboard/api/*` 登录保护接口。`dashboard/` 是 React + Vite 前端，构建到 `monitor/static/`。支持概览/趋势、代理列表筛选分页删除、网关/WAF 统计、SSE 实时推送和在线策略切换。调度器每分钟记录代理池快照。
+- **监控工作台** (`monitor/`)：`monitorStore.py` 使用 SQLite 存储代理池快照、网关指标（含按上游/链路聚合的 `gateway_upstreams`）、WAF 事件和运行时策略；`monitorApi.py` 提供 `/dashboard/` 页面和 `/dashboard/api/*` 登录保护接口（含 `/api/chains` 代理链统计）。`dashboard/` 是 React + Vite 前端，构建到 `monitor/static/`。支持概览/趋势、代理列表筛选分页删除、网关/WAF 与代理链统计、SSE 实时推送和在线策略切换。调度器每分钟记录代理池快照。
 - **命令行入口** (`proxyPool.py`)：基于 click 的命令行工具，包含 `schedule`、`server`、`gateway`、`all`、`fetcher`、`airport` 子命令。`fetcher` 列出启用的代理源及协议；`airport` 子命令用于安装 sing-box（`--install`）、校验机场节点（`--check`）和刷新订阅（`--sync`）。
 
 ### 扩展代理源

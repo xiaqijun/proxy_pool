@@ -83,9 +83,14 @@ class TestMonitorOverview:
         assert data["pool"]["failing"] == 2
         assert data["pool"]["sources"]["srcA"] == 2
         assert data["gateway"]["requests"] == 0
+        assert data["chains"]["requests"] == 0
+        assert data["chains"]["depths"] == []
+        assert data["chains"]["top"] == []
         assert data["waf"]["rules_24h"] == []
         assert data["strategy"]["effective"] == "random"
         assert data["config"]["version"]
+        assert data["config"]["chain"]["enabled"] is False
+        assert data["config"]["chain"]["hop_strategies"] == []
 
 
 class TestMonitorProxies:
@@ -192,6 +197,14 @@ class TestMonitorData:
         assert resp.status_code == 200
         assert resp.get_json()["rules"] == []
 
+        resp = client.get("/dashboard/api/chains?hours=24")
+        assert resp.status_code == 200
+        chains = resp.get_json()["chains"]
+        assert chains["requests"] == 0
+        assert chains["depths"] == []
+        assert chains["top"] == []
+        assert chains["first_hops"] == []
+
         resp = client.get("/dashboard/api/config")
         assert resp.status_code == 200
         assert resp.get_json()["config"]["monitor"]["enabled"] is True
@@ -199,6 +212,38 @@ class TestMonitorData:
         resp = client.get("/dashboard/api/health")
         assert resp.status_code == 200
         assert resp.get_json()["store"]["ok"] is True
+
+    def test_chains_endpoint_returns_aggregated_data(self, client, mocks):
+        """代理链统计：单级 + 两级请求都能在接口中聚合"""
+        _login(client)
+        mocks["getAll"].return_value = _proxy_list()
+
+        from monitor.monitorStore import MonitorStore
+        store = MonitorStore()
+        store.recordGatewayRequest(
+            target="http://example.com/", proxy="1.1.1.1:80",
+            status=200, success=True, retries=0, waf_hits=[], latency_ms=10,
+        )
+        store.recordGatewayRequest(
+            target="http://example.com/", proxy="1.1.1.1:80 > 2.2.2.2:8080",
+            status=200, success=True, retries=0, waf_hits=[], latency_ms=30,
+        )
+        store.flush()
+
+        resp = client.get("/dashboard/api/chains?hours=24&top=10")
+        assert resp.status_code == 200
+        payload = resp.get_json()
+        assert payload["code"] == 0
+        chains = payload["chains"]
+        assert chains["requests"] == 2
+        assert chains["success_rate"] == 100.0
+        assert chains["avg_depth"] == 1.5
+        depths = {row["depth"]: row["requests"] for row in chains["depths"]}
+        assert depths == {1: 1, 2: 1}
+        top_proxies = {row["proxy"] for row in chains["top"]}
+        assert "1.1.1.1:80 > 2.2.2.2:8080" in top_proxies
+        first_hops = {row["first_hop"]: row["requests"] for row in chains["first_hops"]}
+        assert first_hops["1.1.1.1:80"] == 2
 
 
 class TestMonitorStream:

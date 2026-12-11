@@ -17,7 +17,14 @@ export default function ConfigPanel({ config, strategy, onStrategy, busy }) {
   const gateway = config?.gateway || {};
   const waf = config?.waf || {};
   const monitor = config?.monitor || {};
+  const chain = config?.chain || {};
   const supported = strategy?.supported || [];
+  const hopStrategies = (chain.hop_strategies || [])
+    .map((item) => item || "跟随")
+    .join(" / ");
+  const hopSources = (chain.hop_sources || [])
+    .map((item) => item || "不限")
+    .join(" / ");
 
   return (
     <section className="panel">
@@ -78,6 +85,20 @@ export default function ConfigPanel({ config, strategy, onStrategy, busy }) {
         <div>
           <span>连接超时</span>
           <strong>{gateway.connect_timeout ?? "-"} s</strong>
+        </div>
+        <div>
+          <span>多级代理</span>
+          <strong>
+            {chain.enabled ? `开启（最多 ${chain.max} 级）` : "关闭"}
+          </strong>
+        </div>
+        <div>
+          <span>逐级策略</span>
+          <strong className="mono small">{hopStrategies || "跟随请求策略"}</strong>
+        </div>
+        <div>
+          <span>逐级来源</span>
+          <strong className="mono small">{hopSources || "默认（首级机场优先）"}</strong>
         </div>
         <div>
           <span>WAF 检测</span>
