@@ -1,425 +1,395 @@
+<div align="center">
+  <img src="docs/assets/logo.svg" width="120" alt="ProxyPool Logo" />
+  <h1>ProxyPool</h1>
+  <p>机场节点代理池：sing-box 机场节点 + 多级代理链 + HTTPS/SOCKS5 代理采集</p>
+  <p>
+    <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
+    <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
+    <img src="https://img.shields.io/badge/tests-635%20passed-brightgreen.svg" alt="Tests" />
+  </p>
+</div>
 
-ProxyPool 爬虫代理IP池
-=======
-[![Tests](https://github.com/jhao104/proxy_pool/actions/workflows/test.yml/badge.svg)](https://github.com/jhao104/proxy_pool/actions/workflows/test.yml)
-[![codecov](https://codecov.io/gh/jhao104/proxy_pool/graph/badge.svg?token=8WHGkrQA6E)](https://codecov.io/gh/jhao104/proxy_pool)
-[![](https://img.shields.io/badge/Powered%20by-@j_hao104-green.svg)](http://www.spiderpy.cn/blog/)
-[![Packagist](https://img.shields.io/packagist/l/doctrine/orm.svg)](https://github.com/jhao104/proxy_pool/blob/master/LICENSE)
-[![GitHub contributors](https://img.shields.io/github/contributors/jhao104/proxy_pool.svg)](https://github.com/jhao104/proxy_pool/graphs/contributors)
-[![](https://img.shields.io/badge/language-Python-green.svg)](https://github.com/jhao104/proxy_pool)
+---
 
-    ______                        ______             _
-    | ___ \_                      | ___ \           | |
-    | |_/ / \__ __   __  _ __   _ | |_/ /___   ___  | |
-    |  __/|  _// _ \ \ \/ /| | | ||  __// _ \ / _ \ | |
-    | |   | | | (_) | >  < \ |_| || |  | (_) | (_) || |___
-    \_|   |_|  \___/ /_/\_\ \__  |\_|   \___/ \___/ \_____\
-                           __ / /
-                          /___ /
+## 简介
 
-### ProxyPool
+**ProxyPool** 是一个以**机场订阅节点**为主要出口的代理池：
 
-基于机场订阅节点的代理IP池项目：定时同步机场节点（由 sing-box 转换成本地 socks5 出口），同时采集 **HTTPS / SOCKS5** 免费代理源作为补充，自动验证入库并持续校验保证可用性。提供策略化 API、稳定代理网关和 CLI 三种使用方式，支持随机、轮询、加权三种代理更换方式；网关内置 WAF 检测，命中后自动切换上游，并支持**多级代理链**（客户端 -> 机场节点A -> 代理B -> 目标）与匿名化请求头剥离。代理支持 HTTP/HTTPS/SOCKS4/SOCKS5 协议（SOCKS 校验依赖 PySocks，已包含在 `requirements.txt` 中）。纯 HTTP 免费代理源已移除。
+- 通过 [sing-box](https://sing-box.sagernet.org/) 把机场订阅节点转换成本地 socks5 出口，自动纳入代理池；
+- 同时采集公开的 **HTTPS / SOCKS5** 代理源作为补充，自动校验、去重、淘汰失效代理；
+- 对外提供**策略化 API**、**稳定代理网关**（WAF 自动换代理、多级代理链、逐级切换）、**监控工作台**和 **CLI**；
+- 网关支持把机场节点与免费代理组合成多级链路（客户端 -> 代理1 -> 代理2 -> 目标），并剥离匿名化请求头，提高访问隐匿性。
 
-* 文档: [document](https://jhao104.github.io/proxy_pool/)
+> 纯 HTTP 免费代理源已移除，仅保留 HTTPS / SOCKS5 相关源。
 
-* 支持版本: 
-[![](https://img.shields.io/badge/Python-3.8-blue.svg)](https://docs.python.org/3.8/)
-[![](https://img.shields.io/badge/Python-3.9-blue.svg)](https://docs.python.org/3.9/)
-[![](https://img.shields.io/badge/Python-3.10-blue.svg)](https://docs.python.org/3.10/)
-[![](https://img.shields.io/badge/Python-3.11-blue.svg)](https://docs.python.org/3.11/)
+## 核心特性
 
-* 测试地址: http://demo.spiderpy.cn (勿压谢谢)
+| 特性 | 说明 |
+|---|---|
+| 机场节点接入 | 支持 sing-box JSON、Clash YAML、base64 节点列表、ss/vmess/trojan/vless/hysteria2 等分享链接，自动生成配置并守护 sing-box 进程 |
+| 自动采集 | 每 5 分钟同步机场节点并采集 HTTPS/SOCKS5 免费源，插件式扩展 |
+| 自动校验 | 每 2 分钟校验代理可用性，支持 HTTP/HTTPS/SOCKS4/SOCKS5；失效自动剔除，低于阈值自动补采 |
+| 策略化 API | `random` 随机、`round_robin` 轮询、`weighted` 按成功率加权；支持协议/来源/HTTPS 过滤 |
+| 稳定代理网关 | 客户端固定配置一次 `host:port` 即可；WAF 拦截自动换代理重试；支持 SOCKS/TLS 加密代理上游 |
+| 多级代理链 | 客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数可固定或随机；**逐级切换**：每级可独立配置策略与来源 |
+| 匿名化 | 机场节点优先作为第一级出口；转发时剥离 `X-Forwarded-For`、`Via` 等请求头 |
+| 监控工作台 | 代理池/网关/WAF 实时指标、趋势图、在线切换策略、代理列表管理 |
+| 多存储后端 | Redis / SSDB 可选；监控指标使用 SQLite |
 
-* 付费代理推荐: [亮数据 Bright Data](https://get.brightdata.com/github_jh)（前身 Luminati）.全球代理与网络抓取行业头部领导者。覆盖 195+ 国家的 1.5亿+ 真人住宅IP，亲测成功率极高，轻松突破反爬封锁。需要高质量代理IP的可以注册后联系中文客服。[申请免费试用](https://get.brightdata.com/github_jh) (PS:用不明白的同学可以参考这个[使用教程](https://www.cnblogs.com/jhao/p/15611785.html))。
+## 架构
 
-&emsp;&emsp; 想自建爬虫？接入 [Bright Data MCP Server](https://get.brightdata.com/cd3yy5)，让 Claude、Cursor、Windsurf 等 AI 助手直接实时抓取网页——自动破解验证码、绕过地区限制。[Scraper Studio](https://get.brightdata.com/cd3yy5) 支持 AI 一键生成或 JS 代码定制，全托管基础设施运行，无需自购代理、无需搭服务器，分钟级上线。所有产品底层均由同一套顶级代理网络驱动。
-
-&emsp;&emsp; API 产品现享7折 + 免费试用额度，注册后可联系中文客服快速上手。(用不明白的同学可参考使用教程，或注册后直接使用互动 AI 智能助手)
-👉 [https://get.brightdata.com/cd3yy5](https://get.brightdata.com/cd3yy5)
-
-
-### 运行项目
-
-##### 下载代码:
-
-* git clone
-
-```bash
-git clone https://github.com/jhao104/proxy_pool.git
+```text
+                ┌──────────────────────────┐
+ 机场订阅 ──────▶│ sing-box（本地 socks5 出口）│──┐
+                └──────────────────────────┘  │
+                                              ▼
+ HTTPS/SOCKS5 免费源 ──▶ 采集 ──▶ 校验 ──▶ Redis/SSDB 代理池
+                                              │
+                    ┌─────────────────────────┴──────────────────────┐
+                    ▼                                                ▼
+           策略化 API（5010）                              稳定代理网关（5011）
+           /get /all /count ...                          HTTP/HTTPS 客户端
+                    │                                                │
+                    ▼                                                ▼
+             监控工作台 /dashboard/                    代理链：机场节点 -> 代理N -> 目标
 ```
 
-* releases
+## 快速开始
+
+### 环境要求
+
+- Python **3.8 ~ 3.11**（Docker 镜像使用 3.10）
+- Redis 或 SSDB（用于存储代理池）
+- 可选：sing-box（机场节点功能需要，可一键安装）
+
+### 1. 安装依赖
 
 ```bash
-https://github.com/jhao104/proxy_pool/releases 下载对应zip文件
-```
-
-##### 安装依赖:
-
-```bash
+git clone https://github.com/xiaqijun/proxy_pool.git
+cd proxy_pool
 pip install -r requirements.txt
 ```
 
-##### 更新配置:
+### 2. 配置数据库
 
+编辑 `setting.py`：
 
 ```python
-# setting.py 为项目配置文件
-
-# 配置API服务
-
-HOST = "0.0.0.0"               # IP
-PORT = 5010                    # 监听端口
-
-
-# 配置数据库
-
-DB_CONN = 'redis://:pwd@127.0.0.1:8888/0'
-
-
-# 配置代理源（可选，默认只启用 HTTPS/SOCKS5 源）
-# 自动扫描 fetcher/sources/ 目录下所有 enabled=True 的代理源
-# 如需禁用某些代理源，在黑名单中添加其类名即可
-# PROXY_FETCHER_EXCLUDE = ["ProxiFlyHttpsFetcher"]
-
-# 配置代理更换方式（可选）
-# random: 随机 / round_robin: 轮询 / weighted: 按成功率加权
-PROXY_STRATEGY = "random"
-
-# 配置稳定代理网关（可选）
-GATEWAY_HOST = "0.0.0.0"
-GATEWAY_PORT = 5011
-GATEWAY_STRATEGY = "random"
-GATEWAY_AUTH = ""          # 如 "user:password"，留空表示不认证
-
-# WAF 检测（网关转发 HTTP 响应时生效）
-WAF_DETECT_ENABLED = True
-WAF_SCORE_THRESHOLD = 2
-WAF_CUSTOM_HEADERS = []    # 如 ["x-my-waf: blocked"]
-WAF_CUSTOM_KEYWORDS = []   # 如 ["custom block page"]
-WAF_CUSTOM_STATUS = []     # 如 [418]
-
-# 机场节点（可选，先执行 python proxyPool.py airport --install）
-AIRPORT_ENABLED = False
-AIRPORT_SUBSCRIPTION_URL = ""     # 机场订阅地址，也支持本地订阅文件
-AIRPORT_BASE_PORT = 21001         # 节点本地 socks5 端口起始值
-
-# 网关多级代理（可选，提高匿名性；客户端 -> 代理1 -> 代理2 -> 目标）
-GATEWAY_CHAIN_ENABLED = False
-GATEWAY_CHAIN_MAX = 2
-GATEWAY_CHAIN_RANDOM = True
-GATEWAY_CHAIN_PREFER_AIRPORT = True
-
-# 监控工作台
-MONITOR_ENABLED = True
-MONITOR_DB_PATH = "data/monitor.db"
-MONITOR_AUTH_USER = "admin"
-MONITOR_AUTH_PASSWORD = "change-me"   # 请务必修改
-MONITOR_RETENTION_DAYS = 7
-MONITOR_REFRESH_SECONDS = 5   # SSE 断线时的回退轮询间隔
+# Redis
+DB_CONN = 'redis://:password@127.0.0.1:6379/0'
+# 或 SSDB
+# DB_CONN = 'ssdb://:password@127.0.0.1:8888'
 ```
 
-#### 启动项目:
+### 3. 安装并配置机场节点（可选但推荐）
 
 ```bash
-# 如果已经具备运行条件, 可用通过proxyPool.py启动。
-# 程序分为: schedule 调度程序、server Api服务 和 gateway 稳定代理网关
+# 下载 sing-box 到 tools/sing-box/（支持 GitHub 及镜像回退）
+python proxyPool.py airport --install
+```
 
-# 启动调度程序
-python proxyPool.py schedule
+在 `setting.py` 中填写机场订阅：
 
-# 启动webApi服务
-python proxyPool.py server
+```python
+AIRPORT_ENABLED = True
+AIRPORT_SUBSCRIPTION_URL = "https://your-airport.example/api/v1/client/subscribe?token=xxx"
+# 也可以直接使用本地订阅文件：
+# AIRPORT_SUBSCRIPTION_URL = ""
+# AIRPORT_SUBSCRIPTION_FILE = "data/airport/subscription.txt"
 
-# 启动稳定代理网关（可选，客户端直接把网关当代理用）
-python proxyPool.py gateway
+AIRPORT_BASE_PORT = 21001   # 节点本地 socks5 端口起始值
+AIRPORT_MAX_NODES = 20      # 单次最多启用节点数
+```
 
+校验订阅与节点（启动 sing-box 探测端口后退出）：
+
+```bash
+python proxyPool.py airport --check
+```
+
+### 4. 启动服务
+
+```bash
+python proxyPool.py schedule   # 采集 + 校验调度器（需常驻）
+python proxyPool.py server     # API 服务（含监控工作台）
+python proxyPool.py gateway    # 稳定代理网关
 # 或者在一个进程内同时启动 API 和网关
 python proxyPool.py all
-
-# 机场节点管理（安装 sing-box / 刷新订阅 / 校验节点）
-python proxyPool.py airport --install
-python proxyPool.py airport --check
-
 ```
 
-### Docker Image
+启动后：
+
+- API：`http://127.0.0.1:5010/get`
+- 网关：`http://127.0.0.1:5011`（当作 HTTP 代理使用）
+- 工作台：`http://127.0.0.1:5010/dashboard/`（默认账号 `admin` / `change-me`，请务必修改）
+
+### 5. 验证
 
 ```bash
-docker pull jhao104/proxy_pool
+# 从 API 取一个代理
+curl "http://127.0.0.1:5010/get/?format=text"
+curl "http://127.0.0.1:5010/get/?source=airport&protocol=socks5&strategy=round_robin"
 
-docker run \
-  --env DB_CONN=redis://:password@ip:port/0 \
-  --env MONITOR_AUTH_PASSWORD=your-strong-password \
-  -v $(pwd)/data:/app/data \
-  -p 5010:5010 -p 5011:5011 \
-  jhao104/proxy_pool:latest
-```
-### docker-compose
-
-项目目录下运行: 
-``` bash
-docker-compose up -d
-```
-
-生产环境推荐使用独立服务编排（API、调度器、网关、Redis 分离）：
-
-```bash
-cp .env.example .env
-# 修改 Redis、工作台、网关密码
-docker compose -f docker-compose.prod.yml up -d --build
-```
-
-详见 [托管部署](docs/deployment.md)。
-
-> Vercel / Netlify / Cloudflare Pages 等纯静态或 Serverless 平台无法运行调度器、网关、Redis 和长期 SSE，不能部署完整项目。共享虚拟主机同样不支持。
-
-### 使用
-
-* Api
-
-启动web服务后, 默认配置下会开启 http://127.0.0.1:5010 的api接口服务:
-
-| api | method | Description | params|
-| ----| ---- | ---- | ----|
-| / | GET | api介绍 | None |
-| /get | GET | 按策略获取一个代理 | 可选：`?type=https`、`?strategy=random / round_robin / weighted`、`?protocol=http / https / socks4 / socks5`、`?source=airport`、`?format=text` |
-| /pop | GET | 获取并删除一个代理| 可选参数: `?type=https` 过滤支持https的代理|
-| /all | GET | 获取所有代理 |可选参数: `?type=https` 过滤支持https的代理、`?protocol=` 过滤代理协议、`?source=` 过滤代理来源（如机场节点）|
-| /count | GET | 查看代理数量 |None|
-| /delete | GET | 删除代理  |`?proxy=host:ip`|
-| /strategies | GET | 查看支持的更换方式 |None|
-| /gateway | GET | 查看网关配置 |None|
-
-
-* 更换方式
-
-| 策略 | 说明 |
-| ---- | ---- |
-| `random` | 每次请求随机选择一个代理，默认方式 |
-| `round_robin` | 按代理地址稳定排序后顺序轮询 |
-| `weighted` | 按历史校验成功率加权随机，质量越高的代理越容易被选中 |
-
-```bash
-# 随机
-curl "http://127.0.0.1:5010/get/"
-# 轮询
-curl "http://127.0.0.1:5010/get/?strategy=round_robin"
-# 加权随机，只要地址文本
-curl "http://127.0.0.1:5010/get/?strategy=weighted&format=text"
-```
-
-* 代理协议
-
-代理池支持 `http`、`https`、`socks4`、`socks5` 四种上游代理协议。`/get`、`/all` 返回的代理 JSON 中 `protocol` 字段标明协议类型，并可通过 `?protocol=` 过滤：
-
-```bash
-# 只获取 SOCKS5 代理
-curl "http://127.0.0.1:5010/get/?protocol=socks5"
-# 只获取 HTTP 代理
-curl "http://127.0.0.1:5010/all/?protocol=http"
-# 协议统计
-curl "http://127.0.0.1:5010/count/"
-```
-
-使用 SOCKS 代理时需要 PySocks（`requirements.txt` 已包含），代理地址使用 `socks5h://host:port`（远端 DNS）或 `socks4a://host:port`：
-
-```python
-proxies = {
-    "http": "socks5h://1.2.3.4:1080",
-    "https": "socks5h://1.2.3.4:1080",
-}
-```
-
-* 稳定代理网关
-
-网关提供一个固定的代理地址，客户端只要配置一次，后续由网关自动更换上游代理；支持普通 HTTP 请求和 HTTPS CONNECT 隧道，上游代理支持 HTTP/HTTPS/SOCKS4/SOCKS5（SOCKS5 用户名密码认证同样支持）。
-
-```bash
-# 启动网关，默认监听 0.0.0.0:5011
-python proxyPool.py gateway
-
-# HTTP 请求
-curl -x http://127.0.0.1:5011 http://httpbin.org/ip
-
-# HTTPS 请求（CONNECT 隧道）
+# 通过网关访问（自动选择上游代理）
 curl -x http://127.0.0.1:5011 https://httpbin.org/ip
 ```
 
-网关默认使用 `GATEWAY_STRATEGY` 指定的策略。还可以用“策略名:密码”作为代理认证信息，在同一个网关地址上临时切换更换方式；未开启认证时密码可任意填写：
+## 使用方式
+
+### API
+
+| 端点 | 说明 | 主要参数 |
+|---|---|---|
+| `/get/` | 按策略获取一个代理 | `type=https`、`strategy=`、`protocol=`、`source=`、`format=text` |
+| `/pop/` | 获取并删除一个代理 | `type=https` |
+| `/all/` | 列出所有代理 | `type=https`、`protocol=`、`source=` |
+| `/count/` | 代理数量统计 | 返回 `http_type` / `protocol` / `source` 分布与 `count` |
+| `/delete/` | 删除指定代理 | `?proxy=host:port` |
+| `/strategies/` | 列出支持的更换策略 | - |
+| `/gateway/` | 查看网关与多级代理配置 | - |
 
 ```bash
-# GATEWAY_AUTH = "user:password"
-curl -x http://round_robin:password@127.0.0.1:5011 http://httpbin.org/ip
-curl -x http://weighted:password@127.0.0.1:5011 http://httpbin.org/ip
+# 按协议 / 来源 / 策略组合过滤
+curl "http://127.0.0.1:5010/get/?protocol=socks5&source=airport&strategy=round_robin"
+
+# 只列出机场节点
+curl "http://127.0.0.1:5010/all/?source=airport"
 ```
-
-* WAF 自动检测
-
-网关会对普通 HTTP 响应做 WAF 指纹检测。命中 Cloudflare、Akamai、AWS WAF、Imperva、Sucuri、F5、ModSecurity、阿里云、腾讯云、百度云加速、安全狗等常见 WAF 后，会自动换下一个代理重试：
-
-```bash
-# 无需额外参数，命中 WAF 后自动切换上游代理
-curl -x http://127.0.0.1:5011 http://example.com/
-```
-
-如果所有代理都被 WAF 拦截，网关会把最后一次 WAF 响应返回给客户端，并附加：
-
-- `X-ProxyPool-WAF`：命中的 WAF 类型，例如 `cloudflare`
-- `X-ProxyPool-WAF-Score`：命中分数
-
-可通过 `WAF_CUSTOM_HEADERS`、`WAF_CUSTOM_KEYWORDS`、`WAF_CUSTOM_STATUS` 增加自定义规则，或通过 `WAF_DETECT_ENABLED = False` 关闭检测。
-
-> HTTPS 使用 CONNECT 隧道，内容已加密，网关无法检测目标站 WAF；WAF 检测仅对普通 HTTP 转发生效。chunked、超大请求体或带 `Expect: 100-continue` 的请求只流式转发，不做 WAF 重试。
-
-> 网关上游支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理，客户端始终把网关当作 HTTP 代理使用；每个请求使用独立的上游连接，不支持 WebSocket 等长连接协议。
-
-* 机场节点与多级代理
-
-机场节点可作为稳定的第一级出口；网关也可以把机场节点与采集到的 HTTPS/SOCKS5 免费代理混合串成多级代理链：
-
-```bash
-# 1. 安装 sing-box（默认下载到 tools/sing-box/，不入库）
-python proxyPool.py airport --install
-
-# 2. setting.py 配置订阅
-AIRPORT_ENABLED = True
-AIRPORT_SUBSCRIPTION_URL = "https://your-airport.example/subscribe?token=xxx"
-
-# 3. 校验订阅与节点（启动 sing-box 探测本地端口后退出）
-python proxyPool.py airport --check
-
-# 4. 开启网关多级代理（客户端 -> 机场节点/免费代理 -> 免费代理 -> 目标）
-GATEWAY_CHAIN_ENABLED = True
-GATEWAY_CHAIN_MAX = 2
-GATEWAY_CHAIN_PREFER_AIRPORT = True
-
-# 逐级切换：每一级可单独指定策略/来源（第1级机场轮询，第2级随机）
-GATEWAY_CHAIN_HOP_STRATEGIES = ["round_robin", "random"]
-GATEWAY_CHAIN_HOP_SOURCES = ["airport", ""]
-```
-
-原理：sing-box 把订阅节点转换成本地 socks5 入口（`127.0.0.1:21001+`）入池（source=`airport/节点名`），网关按策略把「机场节点 + HTTPS/SOCKS5 免费代理」串成多级链路，目标站只能看到最后一级代理；转发时自动剥离 `X-Forwarded-For`、`Via` 等匿名化相关请求头。详见 [机场节点与多级代理](docs/airport.md)。
-
-* 监控工作台
-
-启动 `server` 后访问：
-
-```text
-http://127.0.0.1:5010/dashboard/
-```
-
-工作台包含：
-
-- 代理池概览与趋势：总数、HTTP/HTTPS、健康度、来源/地区分布
-- 代理列表：搜索、协议/来源/状态筛选、排序、分页、删除
-- 网关与 WAF 统计：请求量、成功率、延迟、WAF 类型分布、最近事件
-- 策略与配置：查看配置，在线切换 `random` / `round_robin` / `weighted`
-- SSE 实时推送：网关指标 1 秒、WAF 2 秒、代理池 3 秒、趋势 10 秒；断线自动重连，失败回退轮询
-
-默认登录账号为 `admin`，密码为 `change-me`，请通过 `MONITOR_AUTH_PASSWORD` 修改。指标存储在 `data/monitor.db`（SQLite），多进程共享，默认保留 7 天。
-
-> 工作台前端位于 `dashboard/`，构建产物在 `monitor/static/`。修改前端后执行 `cd dashboard && npm install && npm run build`。
-
-
-* 爬虫使用
-
-　　如果要在爬虫代码中使用的话， 可以将此api封装成函数直接使用，例如：
 
 ```python
 import requests
 
-def get_proxy():
-    return requests.get("http://127.0.0.1:5010/get/").json()
-
-def delete_proxy(proxy):
-    requests.get("http://127.0.0.1:5010/delete/?proxy={}".format(proxy))
-
-# your spider code
-
-def getHtml():
-    # ....
-    retry_count = 5
-    proxy = get_proxy().get("proxy")
-    while retry_count > 0:
-        try:
-            html = requests.get('http://www.example.com', proxies={"http": "http://{}".format(proxy)})
-            # 使用代理访问
-            return html
-        except Exception:
-            retry_count -= 1
-    # 删除代理池中代理
-    delete_proxy(proxy)
-    return None
+proxy = requests.get("http://127.0.0.1:5010/get/?strategy=weighted").json()
+html = requests.get(
+    "http://www.example.com",
+    proxies={"http": "http://{}".format(proxy["proxy"])},
+    timeout=10,
+)
 ```
 
-### 扩展代理
+### 稳定代理网关
 
-　　代理池默认只保留 **HTTPS / SOCKS5** 免费代理源，纯 HTTP 源已移除。仍可通过插件方式扩展代理源：
+客户端只需把 `GATEWAY_HOST:GATEWAY_PORT`（默认 `127.0.0.1:5011`）配置为 HTTP 代理，网关会自动选择并更换上游代理；连接失败或命中 WAF 时自动换代理重试。
 
-* 1、在 `fetcher/sources/` 目录下新建 `.py` 文件，继承 `BaseFetcher` 基类，声明 `name`/`url`/`enabled`/`protocol` 属性（`protocol` 取 `http`/`https`/`socks4`/`socks5`），实现 `fetch()` 方法以生成器(yield)形式返回 `host:port` 字符串，或 `(host:port, protocol)` 二元组（同一源混合协议时使用），例如：
+```bash
+# 普通使用
+curl -x http://127.0.0.1:5011 https://httpbin.org/ip
+
+# 同一地址临时切换策略：<策略名>:<密码>@host:port（需配置 GATEWAY_AUTH）
+curl -x "http://round_robin:your-password@127.0.0.1:5011" https://httpbin.org/ip
+```
+
+常用配置：
 
 ```python
-from fetcher.baseFetcher import BaseFetcher
-from util.webRequest import WebRequest
-
-class MySocks5Fetcher(BaseFetcher):
-    """我的 SOCKS5 代理源"""
-
-    name = "mysocks5"
-    url = "https://www.example.com/"
-    enabled = True
-    protocol = "socks5"
-
-    def fetch(self):
-        r = WebRequest().get("https://www.example.com/api/socks5")
-        for item in r.text.splitlines():
-            yield item.strip()
+GATEWAY_AUTH = "username:password"   # 公网暴露时务必设置
+GATEWAY_STRATEGY = "random"          # random / round_robin / weighted
+GATEWAY_RETRY = 3                    # 单个请求最多尝试次数
+WAF_DETECT_ENABLED = True            # 命中 WAF 自动换代理重试
 ```
 
-* 2、添加好后，`schedule` 进程下次抓取时会自动扫描 `fetcher/sources/` 目录并启用新代理源，无需修改配置。
+### 多级代理链与逐级切换
 
-　　可用 `python proxyPool.py fetcher` 命令查看当前启用的代理源及其协议。
+```python
+GATEWAY_CHAIN_ENABLED = True
+GATEWAY_CHAIN_MAX = 2                # 最多经过几级代理
+GATEWAY_CHAIN_RANDOM = True          # 在 2~MAX 之间随机级数
+GATEWAY_CHAIN_PREFER_AIRPORT = True  # 第一级优先机场节点
 
-　　如需临时禁用某个代理源，在 [setting.py](setting.py) 的 `PROXY_FETCHER_EXCLUDE` 黑名单中添加其类名（如 `"MySocks5Fetcher"`）即可。
+# 逐级切换：第1级机场节点中轮询，第2级随机
+GATEWAY_CHAIN_HOP_STRATEGIES = ["round_robin", "random"]
+# 逐级来源：第1级只用机场节点，第2级不限来源（含免费 HTTPS/SOCKS5 代理）
+GATEWAY_CHAIN_HOP_SOURCES = ["airport", ""]
 
-### 免费代理源
+# 转发时剥离的匿名化请求头
+GATEWAY_STRIP_HEADERS = ["X-Forwarded-For", "X-Real-IP", "Via", "Forwarded", "..."]
+```
 
-　　为避免纯 HTTP 代理质量与匿名性问题，当前仅保留 HTTPS / SOCKS5 相关的免费代理源（排名不分先后）：
+- 每一级独立选代理、独立切换；空位（`None`/`-`）或超出列表长度的级数使用默认行为；
+- 每次请求重新为每一级选代理，链路中不会重复使用同一个代理；
+- 配置了来源的级优先取该来源，取不到自动回退池中任意代理；
+- 修改链式配置后需重启网关进程生效。
 
-  | 代理名称 | 协议 | 地址 | 代码 |
-  |------|------|------|------|
-  | Proxifly | SOCKS5 | [地址](https://proxifly.dev) | [`proxifly.py`](/fetcher/sources/proxifly.py) |
-  | ProxiflyHTTPS | HTTPS | [地址](https://proxifly.dev) | [`proxiflyhttps.py`](/fetcher/sources/proxiflyhttps.py) |
-  | Proxyspace | HTTPS / SOCKS5 | [地址](https://proxyspace.pro) | [`proxyspace.py`](/fetcher/sources/proxyspace.py) |
-  | Geonode | SOCKS5 | [地址](https://geonode.com) | [`geonode.py`](/fetcher/sources/geonode.py) |
-  | FreeProxyWorld | HTTPS | [地址](https://www.freeproxy.world) | [`freeproxyworld.py`](/fetcher/sources/freeproxyworld.py) |
-  | ProxyDB | HTTPS | [地址](https://proxydb.net) | [`proxydb.py`](/fetcher/sources/proxydb.py) |
-  | Spys.me | HTTPS | [地址](https://spys.me) | [`spys.py`](/fetcher/sources/spys.py) |
-  | hideip.me | SOCKS5 | [地址](https://github.com/zloi-user/hideip.me) | [`zloi.py`](/fetcher/sources/zloi.py) |
+更多说明见 [多级代理配置](docs/gateway.md) 与 [机场节点与多级代理](docs/airport.md)。
 
-  说明：HTTPS 源采集的是「支持 HTTPS(SSL) 的代理」，按 `http` 协议入库并由校验器标记 HTTPS 可用性；ProxiflyHTTPS 采集的是 TLS 加密代理（`protocol=https`）。
+### CLI
 
-### 问题反馈
+```bash
+python proxyPool.py --help
 
-　　任何问题欢迎在[Issues](https://github.com/jhao104/proxy_pool/issues) 中反馈，同时也可以到我的[博客](http://www.spiderpy.cn/blog/message)中留言。
+python proxyPool.py schedule                    # 启动采集+校验调度器
+python proxyPool.py server                      # 启动 API 服务
+python proxyPool.py gateway                     # 启动稳定代理网关
+python proxyPool.py all                         # 同进程启动 API + 网关
+python proxyPool.py fetcher                     # 查看已启用的代理源及协议
+python proxyPool.py airport                     # 查看机场节点/订阅/sing-box 状态
+python proxyPool.py airport --install           # 安装 sing-box
+python proxyPool.py airport --sync              # 刷新订阅并输出节点列表
+python proxyPool.py airport --check             # 启动 sing-box 校验节点端口后退出
+```
 
-　　你的反馈会让此项目变得更加完美。
+## 代理采集
 
-### 贡献代码
+### 机场节点（sing-box）
 
-　　本项目仅作为基本的通用的代理池架构，不接收特有功能(当然,不限于特别好的idea)。
+调度器每轮会检查订阅缓存与 sing-box 状态，自动为每个节点分配本地 socks5 端口（`127.0.0.1:21001+`），以 `source=airport/<节点名>`、`protocol=socks5` 入池。
 
-　　本项目依然不够完善，如果发现bug或有新的功能添加，请在[Issues](https://github.com/jhao104/proxy_pool/issues)中提交bug(或新功能)描述，我会尽力改进，使她更加完美。
+- 订阅格式：sing-box JSON、Clash YAML、base64 编码节点列表、换行分隔分享链接；
+- 节点协议：Shadowsocks、VMess、VLESS、Trojan、Hysteria2 等（由 sing-box 支持）；
+- 订阅默认缓存 12 小时（`AIRPORT_REFRESH_HOURS`），过期自动刷新；
+- 日志：`data/airport/sing-box.log`。
 
-　　这里感谢以下contributor的无私奉献：
+### 免费代理源（HTTPS / SOCKS5）
 
-　　[@kangnwh](https://github.com/kangnwh) | [@bobobo80](https://github.com/bobobo80) | [@halleywj](https://github.com/halleywj) | [@newlyedward](https://github.com/newlyedward) | [@wang-ye](https://github.com/wang-ye) | [@gladmo](https://github.com/gladmo) | [@bernieyangmh](https://github.com/bernieyangmh) | [@PythonYXY](https://github.com/PythonYXY) | [@zuijiawoniu](https://github.com/zuijiawoniu) | [@netAir](https://github.com/netAir) | [@scil](https://github.com/scil) | [@tangrela](https://github.com/tangrela) | [@highroom](https://github.com/highroom) | [@luocaodan](https://github.com/luocaodan) | [@vc5](https://github.com/vc5) | [@1again](https://github.com/1again) | [@obaiyan](https://github.com/obaiyan) | [@zsbh](https://github.com/zsbh) | [@jiannanya](https://github.com/jiannanya) | [@Jerry12228](https://github.com/Jerry12228) | [@zeyudada](https://github.com/zeyudada)
+| 源 | 协议 | 说明 |
+|---|---|---|
+| [Proxifly](fetcher/sources/proxifly.py) | SOCKS5 | GitHub 原始列表，每轮上限 300 |
+| [ProxiflyHTTPS](fetcher/sources/proxiflyhttps.py) | HTTPS(TLS) | TLS 加密代理，每轮上限 300 |
+| [Proxyspace](fetcher/sources/proxyspace.py) | HTTPS / SOCKS5 | 国家 CN 的 HTTPS/SOCKS5 列表 |
+| [Geonode](fetcher/sources/geonode.py) | SOCKS5 | 官方 API SOCKS5 列表 |
+| [FreeProxyWorld](fetcher/sources/freeproxyworld.py) | HTTPS | `type=https` 页面，上限 200 |
+| [ProxyDB](fetcher/sources/proxydb.py) | HTTPS | HTTPS 代理列表解析 |
+| [Spys.me](fetcher/sources/spys.py) | HTTPS | 仅保留带 SSL 标记的条目 |
+| [hideip.me](fetcher/sources/zloi.py) | SOCKS5 | GitHub 原始 SOCKS5 列表 |
 
+> 说明：Proxyspace / FreeProxyWorld / ProxyDB / Spys 采集的是“支持 HTTPS 的 HTTP 代理”，按 `http` 协议入库，由校验器标记 HTTPS 可用性；`/get?type=https` 取这些代理。ProxiflyHTTPS 采集的是 TLS 加密代理（`protocol=https`）。
 
-### Release Notes
+禁用某个源：在 `setting.py` 的 `PROXY_FETCHER_EXCLUDE` 中加入类名，例如 `["ProxiFlyHttpsFetcher"]`。
 
-   [changelog](https://jhao104.github.io/proxy_pool/changelog/)
+扩展新源：在 `fetcher/sources/` 新建文件，继承 `BaseFetcher`，声明 `name`/`url`/`enabled`/`protocol` 并实现 `fetch()`，调度器会自动发现。详见 [扩展代理源](docs/extending/fetcher.md)。
 
-<a href="https://hellogithub.com/repository/92a066e658d147cc8bd8397a1cb88183" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=92a066e658d147cc8bd8397a1cb88183&claim_uid=DR60NequsjP54Lc" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" /></a>
+## 策略系统
+
+| 策略 | 行为 |
+|---|---|
+| `random` | 随机选择（默认），未指定策略时走数据库随机快速路径 |
+| `round_robin` | 按代理地址稳定排序后轮询，游标按用途隔离 |
+| `weighted` | 加权随机：成功率越高、失败次数越少的代理权重越大 |
+
+- API：`setting.py` 的 `PROXY_STRATEGY` 为默认，可用 `?strategy=` 覆盖；
+- 网关：`GATEWAY_STRATEGY` 为默认，也可用认证信息 `策略名:password` 临时切换；
+- 多级链路：每级还可通过 `GATEWAY_CHAIN_HOP_STRATEGIES` 单独配置；
+- 监控工作台支持在线切换，立即对 API 与网关生效。
+
+## 监控工作台
+
+启动 `server` 后访问 `http://HOST:PORT/dashboard/`：
+
+- 代理池概览与趋势：总数、协议/来源/地区分布、健康度；
+- 代理列表：搜索、协议/来源/状态筛选、分页、删除；
+- 网关与 WAF 指标：请求量、成功率、延迟、WAF 事件；
+- 在线切换策略；SSE 实时推送；
+- 指标存储在 `data/monitor.db`（SQLite），默认保留 7 天。
+
+生产环境请修改 `MONITOR_AUTH_PASSWORD`；HTTPS 访问时设置 `MONITOR_COOKIE_SECURE=True`。
+
+## 配置参考
+
+核心配置全部位于 [setting.py](setting.py)，也可通过环境变量覆盖（见 [.env.example](.env.example)）。
+
+| 分类 | 主要配置 |
+|---|---|
+| 服务 | `HOST`、`PORT` |
+| 数据库 | `DB_CONN`、`TABLE_NAME` |
+| 采集 | `PROXY_FETCHER_EXCLUDE` |
+| 校验 | `HTTP_URL`、`HTTPS_URL`、`VERIFY_TIMEOUT`、`MAX_FAIL_COUNT`、`POOL_SIZE_MIN`、`PROXY_REGION` |
+| 策略 | `PROXY_STRATEGY`、`GATEWAY_STRATEGY` |
+| 网关 | `GATEWAY_ENABLED`、`GATEWAY_HOST`、`GATEWAY_PORT`、`GATEWAY_AUTH`、`GATEWAY_RETRY`、`GATEWAY_CONNECT_TIMEOUT`、`GATEWAY_HEADER_TIMEOUT` |
+| 多级代理 | `GATEWAY_CHAIN_ENABLED`、`GATEWAY_CHAIN_MAX`、`GATEWAY_CHAIN_RANDOM`、`GATEWAY_CHAIN_PREFER_AIRPORT`、`GATEWAY_CHAIN_HOP_STRATEGIES`、`GATEWAY_CHAIN_HOP_SOURCES`、`GATEWAY_STRIP_HEADERS` |
+| 机场节点 | `AIRPORT_ENABLED`、`AIRPORT_SUBSCRIPTION_URL`、`AIRPORT_SUBSCRIPTION_FILE`、`AIRPORT_SINGBOX_PATH`、`AIRPORT_BASE_PORT`、`AIRPORT_MAX_NODES`、`AIRPORT_REFRESH_HOURS` 等 |
+| WAF | `WAF_DETECT_ENABLED`、`WAF_SCORE_THRESHOLD`、`WAF_CUSTOM_HEADERS`、`WAF_CUSTOM_KEYWORDS`、`WAF_CUSTOM_STATUS` |
+| 监控 | `MONITOR_ENABLED`、`MONITOR_DB_PATH`、`MONITOR_AUTH_USER`、`MONITOR_AUTH_PASSWORD`、`MONITOR_RETENTION_DAYS` |
+| 调度 | `TIMEZONE` |
+
+完整说明见 [配置参考](docs/configuration.md)。
+
+## 部署
+
+### Docker Compose（推荐生产使用）
+
+```bash
+cp .env.example .env        # 修改 REDIS_PASSWORD / MONITOR_AUTH_PASSWORD / GATEWAY_AUTH 等
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+`docker-compose.prod.yml` 启动 4 个容器：`redis`、`api`（API + 工作台）、`scheduler`（采集+校验）、`gateway`（代理网关）。
+
+- 机场节点容器化：先在项目目录执行 `python proxyPool.py airport --install`，`tools/` 会随构建上下文打入镜像；或挂载自行准备的 sing-box 并设置 `AIRPORT_SINGBOX_PATH`；
+- 数据目录 `data/` 为共享卷，订阅缓存、sing-box 配置、监控 SQLite 均在其中。
+
+### 直接运行
+
+```bash
+# 使用 supervisor/systemd 等托管以下进程
+python proxyPool.py schedule
+python proxyPool.py server
+python proxyPool.py gateway
+```
+
+> 公网部署时务必设置 `GATEWAY_AUTH` 与 `MONITOR_AUTH_PASSWORD`，并按需限制端口访问；详见 [托管部署](docs/deployment.md)。
+
+## 项目结构
+
+```text
+├── airport/          # 机场订阅解析、sing-box 配置/进程管理、安装器
+├── api/              # Flask API 与监控接口
+├── dashboard/        # React + Vite 监控前端
+├── db/               # Redis / SSDB 存储
+├── fetcher/          # 插件式代理源（HTTPS/SOCKS5）
+├── gateway/          # asyncio 代理网关（WAF、多级代理链）
+├── handler/          # 配置、日志、代理 CRUD
+├── helper/           # 调度、校验、策略、采集入口、WAF 检测
+├── monitor/          # 监控 SQLite 与接口
+├── tests/            # 单元/API/集成测试
+├── docs/             # MkDocs 文档
+├── tools/            # 可选工具目录（sing-box，已 gitignore）
+├── setting.py        # 全局配置
+└── proxyPool.py      # CLI 入口
+```
+
+## 开发与测试
+
+```bash
+pip install -r requirements-test.txt
+
+pytest tests/unit/ tests/api/     # 单元 + API 测试（无需外部服务）
+pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
+pytest                             # 全部测试
+```
+
+当前测试规模：**635 个用例通过**（单元 + API）。
+
+## 常见问题
+
+**代理池一直是空的？** 检查 `AIRPORT_ENABLED`、订阅配置与 `python proxyPool.py airport --check` 结果；或确认免费源未被 `PROXY_FETCHER_EXCLUDE` 全部禁用。
+
+**sing-box 启动失败？** 查看 `data/airport/sing-box.log`；确认 `AIRPORT_SINGBOX_PATH` 正确，或重新执行 `python proxyPool.py airport --install`。
+
+**订阅解析出 0 个节点？** 确认订阅格式（sing-box JSON / Clash YAML / base64 / 分享链接），可用 `python proxyPool.py airport --sync` 查看解析结果。
+
+**网关多级代理变慢/失败？** 降低 `GATEWAY_CHAIN_MAX`、关闭 `GATEWAY_CHAIN_RANDOM`，或调大 `GATEWAY_RETRY` / `GATEWAY_CONNECT_TIMEOUT`；也可通过 `GATEWAY_CHAIN_HOP_SOURCES` 让某几级固定使用更稳定的机场节点。
+
+**为什么没有纯 HTTP 代理源？** 纯 HTTP 免费代理质量与匿名性较差，已移除；当前保留 HTTPS / SOCKS5 源。
+
+## 文档
+
+| 文档 | 说明 |
+|---|---|
+| [快速开始](docs/getting-started.md) | 安装、配置、启动 |
+| [项目结构](docs/project-structure.md) | 目录结构与核心模块 |
+| [配置参考](docs/configuration.md) | 全部配置项 |
+| [API 使用](docs/api.md) | 接口说明与示例 |
+| [稳定代理网关](docs/gateway.md) | 网关与多级代理链 |
+| [机场节点与多级代理](docs/airport.md) | 机场订阅与逐级切换 |
+| [监控工作台](docs/dashboard.md) | 指标、趋势与在线策略 |
+| [Docker 部署](docs/docker.md) | 容器化部署 |
+| [托管部署](docs/deployment.md) | VPS、PaaS、HTTPS 部署 |
+| [扩展代理源](docs/extending/fetcher.md) | 自定义采集源 |
+| [扩展校验器](docs/extending/validator.md) | 自定义校验规则 |
+| [变更日志](docs/changelog.md) | 版本记录 |
+
+## 致谢与许可
+
+- 本项目基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 演进而来，感谢原作者及社区贡献者；
+- 机场节点能力依赖 [sing-box](https://github.com/SagerNet/sing-box)（GPLv3，本项目仅通过独立进程调用，不包含其代码）；
+- 本项目使用 [MIT License](LICENSE) 开源，请遵守相关服务商条款与当地法律法规，勿用于非法用途。
