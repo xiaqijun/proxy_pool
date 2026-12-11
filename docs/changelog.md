@@ -1,0 +1,188 @@
+# 变更日志
+
+## 未发布
+
+1. 新增代理源 **Proxyspace**; (2026-11-06)
+   - 按国家提供 txt 列表，默认抓取中国大陆 HTTP/HTTPS 代理
+2. 新增代理源 **Proxyhub**; (2026-11-06)
+   - 抓取中国大陆代理列表前 5 页
+3. 新增代理源 **FreeProxyWorld**; (2026-11-06)
+   - 按国家过滤，默认抓取中国大陆代理列表前 3 页
+4. 新增代理源 **蜜蜂代理**; (2026-11-06)
+5. 修复 **Proxifly** 采集：jsDelivr 对全量 `all/data.json` 返回 403（超 20MB 上限），改用按国家拆分的 CN 数据文件; (2026-11-06)
+6. 优化 **89代理** 采集：优先使用官方 API（单次 40 → 100 条），失败回退列表页解析; (2026-11-06)
+7. 修复 `tests/api/test_proxy_api.py` 中 `mock.not_called` 断言写法； (2026-11-06)
+8. 移除失效代理源 **开心代理 (kxdaili)**、**稻壳代理 (docip)**、**66代理 (daili66)**、**站大爷 (zdaye)**：站点免费列表已下线 / 被 WAF 拦截 / 域名失效，无法继续采集; (2026-11-06)
+9. **支持 SOCKS4/SOCKS5 代理**; (2026-11-06)
+   - `Proxy` 新增 `protocol` 字段（`http` / `https` / `socks4` / `socks5`），旧数据默认按 `http` 处理
+   - 校验器支持 SOCKS 代理（依赖 PySocks，`requirements.txt` 增加 `requests[socks]` / `PySocks`）
+   - API `/get`、`/all` 支持 `?protocol=` 过滤，`/count` 增加协议分布统计，返回结果包含 `protocol` 字段
+   - 网关支持 SOCKS4/SOCKS5 上游：SOCKS 握手（含 SOCKS5 用户名密码认证）、CONNECT 隧道与普通 HTTP 转发（origin-form）
+   - 采集器 `BaseFetcher` 新增 `protocol` 属性，调度器采集时写入代理协议
+10. 新增代理源 **ProxiflyHTTPS**、**ProxyDB**、**Spys.me**、**hideip.me SOCKS4**; (2026-11-06)
+    - 直接采集 HTTPS(TLS) 代理、HTTPS(CONNECT) 列表与 SOCKS4 列表
+11. 扩展现有代理源支持 SOCKS/HTTPS 子集; (2026-11-06)
+    - **Proxyspace**：新增中国大陆 SOCKS4/SOCKS5 与全球 HTTPS 列表
+    - **Proxifly**：CN 数据文件额外采集 SOCKS4/SOCKS5
+    - **Geonode**：新增 SOCKS4/SOCKS5 列表
+    - **SCDN**：新增 HTTPS 与 SOCKS5 列表
+    - **FreeProxyWorld**：新增 HTTPS 代理页
+    - 采集器支持 yield `(host:port, protocol)` 二元组，实现同一源混合协议
+12. **支持机场节点接入**; (2026-12-11)
+    - 新增 `airport/` 模块：订阅解析（sing-box JSON、Clash YAML、base64 节点列表、ss/vmess/trojan/vless/hysteria2 分享链接）
+    - sing-box 管理器：自动生成配置、分配本地 socks5 端口、进程守护与订阅缓存
+    - 新增 `python proxyPool.py airport --install/--check/--sync` 子命令：安装 sing-box、校验节点、刷新订阅
+    - 机场节点以 `protocol=socks5`、`source=airport/<节点名>` 入库，支持 `/get?source=airport` 过滤
+13. **网关多级代理链与匿名化**; (2026-12-11)
+    - 新增 `GATEWAY_CHAIN_ENABLED` / `GATEWAY_CHAIN_MAX` / `GATEWAY_CHAIN_RANDOM` / `GATEWAY_CHAIN_PREFER_AIRPORT` 配置
+    - 支持 HTTP/SOCKS 上游任意组合的嵌套转发（CONNECT 隧道与普通 HTTP），失败或命中 WAF 时自动换链重试
+    - 转发时按 `GATEWAY_STRIP_HEADERS` 剥离 `X-Forwarded-For`、`Via` 等匿名化相关请求头
+    - `requirements.txt` 增加 PyYAML（用于解析 Clash 订阅）
+14. **移除纯 HTTP 免费代理源，保留 HTTPS/SOCKS5 源**; (2026-12-11)
+    - 删除纯 HTTP 代理源（快代理、云代理、89代理、谷德、蜜蜂、Proxyhub、RoundProxies 等）
+    - 保留并重写 HTTPS/SOCKS5 源：Proxifly(SOCKS5)、ProxiflyHTTPS、Proxyspace、Geonode、FreeProxyWorld、ProxyDB、Spys.me、hideip.me(SOCKS5)
+    - 采集器新增 `protocol` 属性和 `(host:port, protocol)` 二元组支持；HTTPS 源按 http 入库并由校验器标记 HTTPS 可用性
+    - `proxyPool.py fetcher` 现在会显示每个源的协议
+15. **多级代理逐级切换**; (2026-12-11)
+    - 新增 `GATEWAY_CHAIN_HOP_STRATEGIES`：按级序号为每一级单独指定选择策略（如第1级轮询、第2级随机）
+    - 新增 `GATEWAY_CHAIN_HOP_SOURCES`：按级序号为每一级单独指定来源过滤（如第1级只用机场节点、第2级不限来源）
+    - 未覆盖的级数使用默认行为；来源取不到时自动回退，链路不会中断；`/gateway` 接口返回 `chain` 配置详情
+
+## 2.6.0 (2026-10-26)
+
+1. **新增 React 监控工作台**; (2026-10-26)
+   - 访问 `/dashboard/` 查看代理池概览、代理列表、网关/WAF 统计和配置
+   - 支持搜索、协议/来源/状态筛选、分页和删除代理
+   - 支持实时轮询刷新和手动刷新
+   - 支持在线切换默认代理策略，运行时覆盖 API 和网关（2 秒内生效）
+   - 使用 SQLite 存储趋势、网关指标和 WAF 事件，多进程共享
+   - 强制登录，支持 `MONITOR_AUTH_USER` / `MONITOR_AUTH_PASSWORD` 配置
+2. 调度器新增每分钟代理池快照任务，用于工作台趋势图。
+3. 监控工作台支持 SSE 实时推送：网关指标 1 秒、WAF 2 秒、代理池 3 秒、趋势 10 秒；断线自动重连并回退轮询。
+
+## 2.5.0 (2026-10-26)
+
+1. 新增代理源 **谷德代理**; (2026-05-14)
+2. 引入tox自动化测试, **放弃Python 3.7以下版本支持**; (2026-05-14)
+3. 新增统一服务管理脚本 ``proxy_pool.sh``, 支持start/stop/restart/status命令; (2026-05-26)
+4. 优化CI配置, 避免PR时重复触发测试; (2026-05-26)
+5. 迁移文档从 Sphinx/ReadTheDocs 到 MkDocs Material/GitHub Pages; (2026-05-27)
+6. **重写测试套件**: 使用pytest重构全部测试, 覆盖unit/api/integration三层; (2026-05-28)
+7. **重构代理采集模块**: 将 `proxyFetcher.py` 拆分为独立文件 + `BaseFetcher` 基类插件架构，支持自动扫描和运行时热更新; (2026-05-31)
+   - 每个代理源独立文件（`fetcher/sources/`），继承 `BaseFetcher` 基类
+   - 自动扫描启用的代理源，无需在配置中列举
+   - 新增 `PROXY_FETCHER_EXCLUDE` 黑名单配置
+   - 新增 `proxyPool.py fetcher` 命令查看启用的代理源
+8. 新增代理源 **Proxifly**; (2026-06-01)
+9. 移除失效代理源 **FreeProxyList**; (2026-06-02)
+10. 新增代理源 **66代理 (daili66)**; (2026-06-08)
+11. 移除失效代理源 **66代理 (ip66)**; (2026-06-08)
+12. 新增代理源 **RoundProxies**; (2026-06-09)
+13. 移除失效代理源 **免费代理库 (jiangxianli)**; (2026-06-09)
+14. **新增自动化代理池地址能力**; (2026-10-26)
+    - `/get` 支持 `random` / `round_robin` / `weighted` 三种代理更换方式，兼容原有调用方式
+    - 新增稳定代理网关 `gateway/proxyGateway.py`，客户端只需配置一次网关地址，网关自动更换上游代理
+    - 网关支持 HTTP 转发与 HTTPS CONNECT 隧道，支持可选 Basic 认证
+    - 新增 `proxyPool.py gateway` 和 `proxyPool.py all` 命令
+    - 新增 `/strategies`、`/gateway` 接口及 `format=text` 输出
+15. **网关新增 WAF 自动检测**; (2026-10-26)
+    - 内置 Cloudflare、Akamai、AWS WAF、Imperva、Sucuri、F5、ModSecurity、阿里云、腾讯云、百度云加速、安全狗等指纹
+    - 采用评分机制，命中后自动换下一个代理重试
+    - 所有代理都被拦截时返回最后一次 WAF 响应并附加 `X-ProxyPool-WAF` 头
+    - 支持自定义响应头、响应体关键词和状态码规则
+    - 支持缓存并重放小请求体；chunked/超大请求体只流式转发
+
+
+
+## 2.4.2 (2024-01-18)
+
+1. 代理格式检查支持需认证的代理格式 `username:password@ip:port`; (2023-03-10)
+2. 新增代理源 **稻壳代理**; (2023-05-15)
+3. 新增代理源 **冰凌代理**; (2023-01-18)
+
+## 2.4.1 (2022-07-17)
+
+1. 新增代理源 **FreeProxyList**; (2022-07-21)
+2. 新增代理源 **FateZero**; (2022-08-01)
+3. 新增代理属性 `region`; (2022-08-16)
+
+## 2.4.0 (2021-11-17)
+
+1. 移除无效代理源 **神鸡代理**; (2021-11-16)
+2. 移除无效代理源 **极速代理**; (2021-11-16)
+3. 移除代理源 **西拉代理**; (2021-11-16)
+4. 新增代理源 **蝶鸟IP**; (2021-11-16)
+5. 新增代理源 **PROXY11**; (2021-11-16)
+6. 多线程采集代理; (2021-11-17)
+
+## 2.3.0 (2021-05-27)
+
+1. 修复Dockerfile时区问题; (2021-04-12)
+2. 新增Proxy属性 `source`, 标记代理来源; (2021-04-13)
+3. 新增Proxy属性 `https`, 标记支持https的代理; (2021-05-27)
+
+## 2.2.0 (2021-04-08)
+
+1. 启动时检查数据库连通性;
+2. 新增免费代理源 **米扑代理**;
+3. 新增免费代理源 **Pzzqz**;
+4. 新增免费代理源 **神鸡代理**;
+5. 新增免费代理源 **极速代理**;
+6. 新增免费代理源 **小幻代理**;
+
+## 2.1.1 (2021-02-23)
+
+1. Fix Bug [#493](https://github.com/jhao104/proxy_pool/issues/493), 新增时区配置; (2020-08-12)
+2. 修复 **66代理** 采集; (2020-11-04)
+3. 修复 **全网代理** 采集, 解决HTML端口加密问题; (2020-11-04)
+4. 新增 **代理盒子** 免费源; (2020-11-04)
+5. 新增 `POOL_SIZE_MIN` 配置项, runProxyCheck时, 剩余代理少于POOL_SIZE_MIN触发抓取; (2021-02-23)
+
+## 2.1.0 (2020-07)
+
+1. 新增免费代理源 **西拉代理**; (2020-03-30)
+2. Fix Bug [#356](https://github.com/jhao104/proxy_pool/issues/356) [#401](https://github.com/jhao104/proxy_pool/issues/401)
+3. 优化Docker镜像体积; (2020-06-19)
+4. 优化配置方式;
+5. 优化代码结构;
+6. 不再储存raw_proxy, 抓取后直接验证入库;
+
+## 2.0.1 (2019-10)
+
+1. 新增免费代理源 **89免费代理**;
+2. 新增免费代理源 **齐云代理**;
+
+## 2.0.0 (2019-08)
+
+1. WebApi集成Gunicorn方式启动, Windows平台暂不支持;
+2. 优化Proxy调度程序;
+3. 扩展Proxy属性;
+4. 新增cli工具, 更加方便启动proxyPool;
+
+## 1.14 (2019-07)
+
+1. 修复 Queue阻塞导致的 `ProxyValidSchedule` 假死bug;
+2. 修改代理源 **云代理** 抓取;
+3. 修改代理源 **码农代理** 抓取;
+4. 修改代理源 **代理66** 抓取, 引入 `PyExecJS` 模块破解加速乐动态Cookies加密;
+
+## 1.13 (2019-02)
+
+1. 使用.py文件替换.ini作为配置文件;
+2. 优化代理采集部分;
+
+## 1.12 (2018-04)
+
+1. 优化代理格式检查;
+2. 增加代理源;
+3. Fix Bug [#122](https://github.com/jhao104/proxy_pool/issues/122) [#126](https://github.com/jhao104/proxy_pool/issues/126)
+
+## 1.11 (2017-08)
+
+1. 使用多线程验证useful_pool;
+
+## 1.10 (2016-11)
+
+1. 第一版;
+2. 支持PY2/PY3;
+3. 代理池基本功能;
