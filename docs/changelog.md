@@ -62,6 +62,12 @@
 18. **修复机场节点校验全部失败**; (2026-12-15)
     - 默认 HTTP 校验目标由 `http://httpbin.org` 调整为 `http://www.baidu.com`（httpbin 的 80 端口经部分机场出口不稳定，导致节点校验超时）
     - `.gitignore` 增加 `log/` 目录（运行日志不入库）
+19. **修复工作台协议分布只显示 HTTP/HTTPS**; (2026-12-15)
+    - 根因：概览统计把 `https`（是否支持 HTTPS 的布尔值）当作协议分布；实际协议 `protocol`（socks5 等）未统计
+    - `/dashboard/api/overview` 的 `pool` 新增 `protocols` 实际协议分布与 `https_supported`；保留 `http`/`https` 兼容字段（含义为不支持/支持 HTTPS）
+    - `/dashboard/api/proxies` 新增 `protocol` 筛选与返回 `protocols` 列表；保留 `https` 兼容筛选
+    - 工作台概览卡片改为「协议分布」（按实际协议统计），代理列表「协议」列显示 socks4/socks5/http/https 并新增「HTTPS 支持」列，筛选改为实际协议筛选
+    - 补充 API 测试并重新构建前端静态资源
 
 ## 2.6.0 (2026-10-26)
 

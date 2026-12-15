@@ -315,6 +315,15 @@ code,
   font-variant-numeric: tabular-nums;
 }
 
+.stat-protocol-value {
+  display: block;
+  font-size: 16px;
+  line-height: 1.55;
+  font-weight: 600;
+  letter-spacing: 0;
+  word-break: break-word;
+}
+
 .stat-hint {
   margin-top: 6px;
   color: var(--muted);

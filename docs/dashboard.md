@@ -43,15 +43,17 @@ MONITOR_AUTH_PASSWORD=your-strong-password
 
 ### 代理池概览
 
-- 代理总数、HTTP/HTTPS 分布
+- 代理总数、实际代理协议分布（HTTP / HTTPS / SOCKS4 / SOCKS5，按 `protocol` 字段统计）与 HTTPS 支持数量
 - 健康 / 有失败代理数量
 - 平均失败次数、平均校验次数
 - 来源和地区分布
 
+> 说明：`/overview` 返回的 `pool.http` / `pool.https` 是早期字段，表示**不支持 / 支持 HTTPS** 的代理数（`pool.https` 同时以 `pool.https_supported` 返回）；**实际协议分布**看 `pool.protocols`（如 `{"socks5": 128, "https": 210, "http": 21}`）。工作台「协议分布」卡片与代理列表的「协议」列均使用 `protocol` 字段，「HTTPS 支持」为单独一列。
+
 ### 代理列表
 
 - 搜索代理地址、来源、地区
-- 按 HTTP/HTTPS、来源、健康状态筛选
+- 按实际代理协议（HTTP/HTTPS/SOCKS4/SOCKS5）、HTTPS 支持、来源、健康状态筛选
 - 按地址、失败次数、校验次数、校验时间排序
 - 分页
 - 删除指定代理
@@ -186,9 +188,9 @@ MONITOR_DB_PATH = "data/monitor.db"
 | `/dashboard/api/session` | GET | 当前登录状态 |
 | `/dashboard/api/login` | POST | 登录 |
 | `/dashboard/api/logout` | POST | 退出 |
-| `/dashboard/api/overview` | GET | 概览、网关/WAF 统计、策略配置 |
+| `/dashboard/api/overview` | GET | 概览（`pool.protocols` 实际协议分布、`pool.https_supported`）、网关/WAF 统计、策略配置 |
 | `/dashboard/api/stream` | GET | SSE 实时推送 |
-| `/dashboard/api/proxies` | GET | 代理列表、筛选、分页 |
+| `/dashboard/api/proxies` | GET | 代理列表、筛选（`q`、`protocol`、`https`、`source`、`status`）、分页；返回 `protocols` 实际协议列表 |
 | `/dashboard/api/proxies/delete` | POST | 删除代理 |
 | `/dashboard/api/trends` | GET | 代理池和网关趋势 |
 | `/dashboard/api/waf` | GET | WAF 规则统计和最近事件 |

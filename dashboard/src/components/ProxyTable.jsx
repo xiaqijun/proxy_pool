@@ -1,12 +1,25 @@
 const COLUMNS = [
   { key: "proxy", label: "代理地址" },
-  { key: "https", label: "协议" },
+  { key: "protocol", label: "协议" },
+  { key: "https", label: "HTTPS 支持" },
   { key: "source", label: "来源" },
   { key: "region", label: "地区" },
   { key: "health", label: "健康度" },
   { key: "last_time", label: "最后校验" },
   { key: "actions", label: "" },
 ];
+
+const STANDARD_PROTOCOLS = ["http", "https", "socks4", "socks5"];
+
+function protocolLabel(protocol) {
+  return String(protocol || "http").toUpperCase();
+}
+
+function protocolBadge(protocol) {
+  if (protocol === "https") return "badge-green";
+  if (protocol === "http") return "badge-blue";
+  return "badge-orange";
+}
 
 function statusText(item) {
   if (item.last_status === true) return "可用";
@@ -20,6 +33,10 @@ export default function ProxyTable({ data, filters, onFilter, onDelete, loading 
   const page = data?.page || filters.page || 1;
   const pageSize = data?.page_size || filters.page_size || 20;
   const totalPages = Math.max(Math.ceil(total / pageSize), 1);
+  const protocolOptions = [
+    ...STANDARD_PROTOCOLS,
+    ...(data?.protocols || []).filter((item) => !STANDARD_PROTOCOLS.includes(item)),
+  ];
 
   const update = (key, value) => {
     onFilter({ [key]: value, ...(key === "page" ? {} : { page: 1 }) });
@@ -39,10 +56,16 @@ export default function ProxyTable({ data, filters, onFilter, onDelete, loading 
             onChange={(event) => update("q", event.target.value)}
             placeholder="搜索 IP / 来源 / 地区"
           />
-          <select value={filters.https} onChange={(event) => update("https", event.target.value)}>
+          <select
+            value={filters.protocol || "all"}
+            onChange={(event) => update("protocol", event.target.value)}
+          >
             <option value="all">全部协议</option>
-            <option value="http">HTTP</option>
-            <option value="https">HTTPS</option>
+            {protocolOptions.map((protocol) => (
+              <option key={protocol} value={protocol}>
+                {protocolLabel(protocol)}
+              </option>
+            ))}
           </select>
           <select value={filters.source} onChange={(event) => update("source", event.target.value)}>
             <option value="">全部来源</option>
@@ -103,9 +126,16 @@ export default function ProxyTable({ data, filters, onFilter, onDelete, loading 
                     <span className="mono">{item.proxy}</span>
                   </td>
                   <td>
-                    <span className={`badge ${item.https ? "badge-green" : "badge-blue"}`}>
-                      {item.https ? "HTTPS" : "HTTP"}
+                    <span className={`badge ${protocolBadge(item.protocol)}`}>
+                      {protocolLabel(item.protocol)}
                     </span>
+                  </td>
+                  <td>
+                    {item.https ? (
+                      <span className="badge badge-green">支持</span>
+                    ) : (
+                      <span className="muted small">不支持</span>
+                    )}
                   </td>
                   <td>
                     <span className="muted">{item.source || "-"}</span>

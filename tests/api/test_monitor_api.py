@@ -25,11 +25,11 @@ def _login(client, username="admin", password="test-password"):
 def _proxy_list():
     return [
         Proxy("1.1.1.1:80", source="srcA", region="CN", https=False,
-              fail_count=0, check_count=10, last_time="2026-10-26 10:00:00"),
+              protocol="http", fail_count=0, check_count=10, last_time="2026-10-26 10:00:00"),
         Proxy("2.2.2.2:443", source="srcB/srcA", region="US", https=True,
-              fail_count=2, check_count=20, last_time="2026-10-26 11:00:00"),
+              protocol="https", fail_count=2, check_count=20, last_time="2026-10-26 11:00:00"),
         Proxy("3.3.3.3:8080", source="srcB", region="CN", https=False,
-              fail_count=1, check_count=5, last_time="2026-10-26 09:00:00"),
+              protocol="socks5", fail_count=1, check_count=5, last_time="2026-10-26 09:00:00"),
     ]
 
 
@@ -79,6 +79,9 @@ class TestMonitorOverview:
         assert data["pool"]["total"] == 3
         assert data["pool"]["http"] == 2
         assert data["pool"]["https"] == 1
+        assert data["pool"]["https_supported"] == 1
+        # 协议分布按代理实际 protocol 统计，而非 HTTPS 支持布尔值
+        assert data["pool"]["protocols"] == {"http": 1, "https": 1, "socks5": 1}
         assert data["pool"]["healthy"] == 1
         assert data["pool"]["failing"] == 2
         assert data["pool"]["sources"]["srcA"] == 2
@@ -104,11 +107,24 @@ class TestMonitorProxies:
         assert data["total"] == 3
         assert len(data["items"]) == 2
         assert data["sources"] == ["srcA", "srcB"]
+        assert data["protocols"] == ["http", "https", "socks5"]
 
         resp = client.get("/dashboard/api/proxies?https=https")
         data = resp.get_json()
         assert data["total"] == 1
         assert data["items"][0]["proxy"] == "2.2.2.2:443"
+
+        # 实际协议过滤：socks5 节点即使不支持 HTTPS 也归入 SOCKS5
+        resp = client.get("/dashboard/api/proxies?protocol=socks5")
+        data = resp.get_json()
+        assert data["total"] == 1
+        assert data["items"][0]["proxy"] == "3.3.3.3:8080"
+        assert data["items"][0]["protocol"] == "socks5"
+
+        resp = client.get("/dashboard/api/proxies?protocol=http")
+        data = resp.get_json()
+        assert data["total"] == 1
+        assert data["items"][0]["proxy"] == "1.1.1.1:80"
 
         resp = client.get("/dashboard/api/proxies?q=3.3.3.3")
         data = resp.get_json()

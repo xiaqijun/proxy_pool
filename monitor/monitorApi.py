@@ -304,6 +304,7 @@ def _poolStats(proxies):
     http_count = total - https_count
     sources = Counter()
     regions = Counter()
+    protocols = Counter()
     fail_sum = 0
     check_sum = 0
     healthy = 0
@@ -316,6 +317,7 @@ def _poolStats(proxies):
                 sources[source] += 1
         if item.region:
             regions[item.region] += 1
+        protocols[str(getattr(item, "protocol", "") or "http").lower()] += 1
         fail_sum += int(item.fail_count or 0)
         check_sum += int(item.check_count or 0)
         if int(item.fail_count or 0) == 0:
@@ -329,6 +331,8 @@ def _poolStats(proxies):
         "total": total,
         "http": http_count,
         "https": https_count,
+        "https_supported": https_count,
+        "protocols": dict(protocols.most_common()),
         "healthy": healthy,
         "failing": failing,
         "avg_fail_count": round(fail_sum * 1.0 / total, 2) if total else 0,
@@ -571,7 +575,8 @@ def proxies():
         page, page_size = 1, 20
 
     query = str(request.args.get("q") or "").strip().lower()
-    protocol = str(request.args.get("https") or "all").lower()
+    https_filter = str(request.args.get("https") or "all").lower()
+    protocol_filter = str(request.args.get("protocol") or "all").lower()
     source = str(request.args.get("source") or "").strip()
     status = str(request.args.get("status") or "all").lower()
     sort = str(request.args.get("sort") or "proxy")
@@ -585,6 +590,9 @@ def proxies():
     regions = sorted({
         proxy.region for proxy in all_proxies if proxy.region
     })
+    protocols = sorted({
+        str(proxy.protocol or "http").lower() for proxy in all_proxies
+    })
 
     items = list(all_proxies)
     if query:
@@ -594,10 +602,15 @@ def proxies():
             or query in str(item.source or "").lower()
             or query in str(item.region or "").lower()
         ]
-    if protocol == "https":
+    if https_filter == "https":
         items = [item for item in items if item.https]
-    elif protocol == "http":
+    elif https_filter == "http":
         items = [item for item in items if not item.https]
+    if protocol_filter not in ("", "all"):
+        items = [
+            item for item in items
+            if str(item.protocol or "http").lower() == protocol_filter
+        ]
     if source:
         items = [
             item for item in items
@@ -634,6 +647,7 @@ def proxies():
         "items": result,
         "sources": sources,
         "regions": regions,
+        "protocols": protocols,
     }
 
 

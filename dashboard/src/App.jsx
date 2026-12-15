@@ -10,7 +10,7 @@ import WafPanel from "./components/WafPanel";
 
 const DEFAULT_FILTERS = {
   q: "",
-  https: "all",
+  protocol: "all",
   source: "",
   status: "all",
   sort: "proxy",
@@ -26,6 +26,7 @@ const EMPTY_PROXIES = {
   page_size: 20,
   sources: [],
   regions: [],
+  protocols: [],
 };
 
 export default function App() {
@@ -299,6 +300,19 @@ export default function App() {
 
   const pool = overview?.pool || {};
   const gateway = overview?.gateway || {};
+  const protocolCounts = pool.protocols || {};
+  const protocolOrder = ["socks5", "socks4", "https", "http"];
+  const protocolEntries = [
+    ...protocolOrder
+      .filter((name) => protocolCounts[name])
+      .map((name) => [name, protocolCounts[name]]),
+    ...Object.entries(protocolCounts).filter(([name]) => !protocolOrder.includes(name)),
+  ];
+  const protocolSummary = protocolEntries.length
+    ? protocolEntries
+        .map(([name, count]) => `${String(name).toUpperCase()} ${count}`)
+        .join(" · ")
+    : "—";
   const strategy = overview?.strategy || {};
   const config = overview?.config || {};
 
@@ -389,7 +403,12 @@ export default function App() {
 
         <section className="stat-grid">
           <StatCard label="代理总数" value={pool.total ?? "—"} hint={`健康 ${pool.healthy ?? 0} · 失败 ${pool.failing ?? 0}`} />
-          <StatCard label="HTTP / HTTPS" value={`${pool.http ?? 0} / ${pool.https ?? 0}`} hint="当前池内协议分布" tone="green" />
+          <StatCard
+            label="协议分布"
+            value={<span className="stat-protocol-value">{protocolSummary}</span>}
+            hint={`按实际代理协议统计 · 支持 HTTPS 的代理 ${pool.https ?? 0} 条`}
+            tone="green"
+          />
           <StatCard label="平均失败次数" value={pool.avg_fail_count ?? "—"} hint={`平均校验 ${pool.avg_check_count ?? 0} 次`} tone="violet" />
           <StatCard label="网关请求（24h）" value={gateway.requests ?? 0} hint={`成功率 ${gateway.success_rate ?? 0}%`} tone="cyan" />
           <StatCard label="WAF 命中（24h）" value={gateway.waf_detected ?? 0} hint={`最终拦截 ${gateway.waf_blocked ?? 0}`} tone="orange" />
