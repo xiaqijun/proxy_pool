@@ -371,9 +371,9 @@ PROXY_FETCHER_EXCLUDE = [
 
 ### `HTTP_URL`
 
-用于检验代理是否可用的地址。
+用于检验代理是否可用的地址（校验器会发起 HEAD 请求并要求返回 200）。默认使用稳定的 `http://www.baidu.com`；`http://httpbin.org` 的 HTTP(80) 端口在部分网络/机场节点上不稳定，容易导致节点校验超时。
 
-- 默认值：`"http://httpbin.org"`
+- 默认值：`"http://www.baidu.com"`
 
 ### `HTTPS_URL`
 

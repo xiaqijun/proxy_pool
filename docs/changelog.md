@@ -59,6 +59,9 @@
     - 网关在请求入口热加载链路配置（约 2 秒缓存），无需重启；机场配置变更后调度器下一轮采集生效，禁用机场节点时自动停止 sing-box
     - `ConfigHandler` 相关配置改为动态读取（支持运行时覆盖）；`MonitorStore.getRuntimeConfig/setRuntimeConfig/clearRuntimeConfig`
     - 补充存储、配置、网关与 API 测试；重新构建工作台静态资源
+18. **修复机场节点校验全部失败**; (2026-12-15)
+    - 默认 HTTP 校验目标由 `http://httpbin.org` 调整为 `http://www.baidu.com`（httpbin 的 80 端口经部分机场出口不稳定，导致节点校验超时）
+    - `.gitignore` 增加 `log/` 目录（运行日志不入库）
 
 ## 2.6.0 (2026-10-26)
 

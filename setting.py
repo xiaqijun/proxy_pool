@@ -51,7 +51,8 @@ PROXY_FETCHER_EXCLUDE = []
 
 # ############# proxy validator #################
 # 代理验证目标网站
-HTTP_URL = "http://httpbin.org"
+# httpbin.org 的 HTTP(80) 端口在部分网络/机场节点上不稳定，改用稳定可达的地址
+HTTP_URL = "http://www.baidu.com"
 
 HTTPS_URL = "https://www.qq.com"
 

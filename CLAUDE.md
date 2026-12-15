@@ -74,7 +74,7 @@ tests/
 - **机场节点** (`airport/`)：`subscription.py` 解析机场订阅（sing-box JSON / Clash YAML / base64 节点列表 / ss·vmess·trojan·vless·hysteria2 分享链接）；`manager.py` 生成 sing-box 配置、为每个节点分配本地 socks5 端口（`127.0.0.1:21001+`）并管理 sing-box 进程与订阅缓存；`installer.py` 负责下载安装 sing-box（`python proxyPool.py airport --install`）。机场节点以 `protocol=socks5`、`source=airport/<节点名>` 加入代理池，作为多级代理的第一级出口。
 - **数据库层** (`db/`)：抽象 `dbClient` 接口，包含 Redis (`redisClient.py`) 和 SSDB (`ssdbClient.py`) 两种实现。通过 `setting.py` 中的 `DB_CONN` 配置连接（格式：`redis://:pwd@ip:port/db` 或 `ssdb://:pwd@ip:port`）。
 - **调度器** (`helper/scheduler.py`)：基于 APScheduler 的定时任务，驱动机场节点同步并触发验证。时区通过 `setting.py` 中的 `TIMEZONE` 配置。
-- **验证器** (`helper/validator.py`)：使用 `HTTP_URL` (http://httpbin.org) 和 `HTTPS_URL` (https://www.qq.com) 测试代理，超时时间由 `VERIFY_TIMEOUT` 指定（默认 10 秒）。支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理（SOCKS 依赖 PySocks，`requirements.txt` 已包含）。超过 `MAX_FAIL_COUNT` 的代理会被移除。当代理池数量低于 `POOL_SIZE_MIN`（默认 20）时触发重新爬取。
+- **验证器** (`helper/validator.py`)：使用 `HTTP_URL` (http://www.baidu.com) 和 `HTTPS_URL` (https://www.qq.com) 测试代理，超时时间由 `VERIFY_TIMEOUT` 指定（默认 10 秒）。支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理（SOCKS 依赖 PySocks，`requirements.txt` 已包含）。超过 `MAX_FAIL_COUNT` 的代理会被移除。当代理池数量低于 `POOL_SIZE_MIN`（默认 20）时触发重新爬取。
 - **代理策略** (`helper/strategy.py`)：提供 `random`（随机）、`round_robin`（轮询）、`weighted`（按成功率加权）三种代理选择方式。`StrategyManager` 为单例；轮询游标保存在进程内，通过 key 隔离不同用途。
 - **API** (`api/proxyApi.py`)：Flask 接口，包含以下端点：
   - `/get`：按策略获取一个代理（`?type=https` 筛选 HTTPS；`?strategy=random|round_robin|weighted` 指定更换方式；`?protocol=http|https|socks4|socks5` 按代理协议筛选；`?source=airport` 按来源筛选机场节点；`?format=text` 返回纯文本）
