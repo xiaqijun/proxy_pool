@@ -74,10 +74,57 @@ def _resolvePath(path):
     return os.path.normpath(path)
 
 
+class _OverridableProperty(object):
+    """
+    动态配置属性：每次读取都会检查运行时覆盖（前端保存）与静态配置
+
+    同时支持实例级赋值/删除（测试 mock 与临时覆盖用）：
+        conf.airportEnabled = True    # 仅当前实例生效
+        del conf.airportEnabled       # 恢复动态读取
+    """
+
+    def __init__(self, getter):
+        self.getter = getter
+        self.name = getter.__name__
+        self.manual_key = "_manual_" + self.name
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        if self.manual_key in obj.__dict__:
+            return obj.__dict__[self.manual_key]
+        return self.getter(obj)
+
+    def __set__(self, obj, value):
+        obj.__dict__[self.manual_key] = value
+
+    def __delete__(self, obj):
+        obj.__dict__.pop(self.manual_key, None)
+
+
 class ConfigHandler(withMetaclass(Singleton)):
 
     def __init__(self):
         pass
+
+    def _runtimeOverride(self, name):
+        """
+        读取前端保存的运行时配置覆盖（MonitorStore SQLite settings，2 秒缓存）
+
+        Returns:
+            (value, found)
+        """
+        try:
+            from monitor.monitorStore import MonitorStore
+            store = MonitorStore()
+            if not store.enabled:
+                return None, False
+            overrides = store.getRuntimeConfig()
+            if isinstance(overrides, dict) and name in overrides:
+                return overrides[name], True
+        except Exception:
+            pass
+        return None, False
 
     @LazyProperty
     def serverHost(self):
@@ -177,30 +224,55 @@ class ConfigHandler(withMetaclass(Singleton)):
         return float(os.getenv("GATEWAY_HEADER_TIMEOUT", setting.GATEWAY_HEADER_TIMEOUT))
 
     # ############# gateway chain config #################
+    # 说明：以下属性支持运行时覆盖（前端保存于 MonitorStore），因此使用动态 @property
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainEnabled(self):
+        value, found = self._runtimeOverride("gatewayChainEnabled")
+        if found:
+            return bool(value)
         return _asBool(os.getenv("GATEWAY_CHAIN_ENABLED", setting.GATEWAY_CHAIN_ENABLED))
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainMax(self):
+        value, found = self._runtimeOverride("gatewayChainMax")
+        if found:
+            try:
+                return max(int(value), 1)
+            except (TypeError, ValueError):
+                pass
         return max(int(os.getenv("GATEWAY_CHAIN_MAX", setting.GATEWAY_CHAIN_MAX)), 1)
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainRandom(self):
+        value, found = self._runtimeOverride("gatewayChainRandom")
+        if found:
+            return bool(value)
         return _asBool(os.getenv("GATEWAY_CHAIN_RANDOM", setting.GATEWAY_CHAIN_RANDOM))
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainPreferAirport(self):
+        value, found = self._runtimeOverride("gatewayChainPreferAirport")
+        if found:
+            return bool(value)
         return _asBool(os.getenv("GATEWAY_CHAIN_PREFER_AIRPORT",
                                  setting.GATEWAY_CHAIN_PREFER_AIRPORT))
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainHopStrategies(self):
-        """逐级选择策略；None/空位表示该级跟随请求策略"""
+        """逐级选择策略；None/空位表示该级跟随请求策略（支持运行时覆盖）"""
+        value, found = self._runtimeOverride("gatewayChainHopStrategies")
+        if found and isinstance(value, list):
+            raw_values = value
+        else:
+            raw_values = _envHopList("GATEWAY_CHAIN_HOP_STRATEGIES",
+                                     setting.GATEWAY_CHAIN_HOP_STRATEGIES)
         result = []
-        for value in _envHopList("GATEWAY_CHAIN_HOP_STRATEGIES",
-                                 setting.GATEWAY_CHAIN_HOP_STRATEGIES):
+        for value in raw_values:
+            if value is None:
+                result.append(None)
+                continue
+            value = str(value).strip()
             if not value or value.lower() in ("-", "default", "none"):
                 result.append(None)
                 continue
@@ -210,12 +282,21 @@ class ConfigHandler(withMetaclass(Singleton)):
                 result.append(None)
         return result
 
-    @LazyProperty
+    @_OverridableProperty
     def gatewayChainHopSources(self):
-        """逐级来源过滤；None/空位表示该级不限制来源"""
+        """逐级来源过滤；None/空位表示该级不限制来源（支持运行时覆盖）"""
+        value, found = self._runtimeOverride("gatewayChainHopSources")
+        if found and isinstance(value, list):
+            raw_values = value
+        else:
+            raw_values = _envHopList("GATEWAY_CHAIN_HOP_SOURCES",
+                                     setting.GATEWAY_CHAIN_HOP_SOURCES)
         result = []
-        for value in _envHopList("GATEWAY_CHAIN_HOP_SOURCES",
-                                 setting.GATEWAY_CHAIN_HOP_SOURCES):
+        for value in raw_values:
+            if value is None:
+                result.append(None)
+                continue
+            value = str(value).strip()
             if not value or value.lower() in ("-", "any", "*"):
                 result.append(None)
             else:
@@ -227,13 +308,20 @@ class ConfigHandler(withMetaclass(Singleton)):
         return _envList("GATEWAY_STRIP_HEADERS", setting.GATEWAY_STRIP_HEADERS)
 
     # ############# airport config #################
+    # airportEnabled / airportSubscriptionUrl / airportMaxNodes 支持前端运行时覆盖
 
-    @LazyProperty
+    @_OverridableProperty
     def airportEnabled(self):
+        value, found = self._runtimeOverride("airportEnabled")
+        if found:
+            return bool(value)
         return _asBool(os.getenv("AIRPORT_ENABLED", setting.AIRPORT_ENABLED))
 
-    @LazyProperty
+    @_OverridableProperty
     def airportSubscriptionUrl(self):
+        value, found = self._runtimeOverride("airportSubscriptionUrl")
+        if found:
+            return str(value or "").strip()
         return os.getenv("AIRPORT_SUBSCRIPTION_URL", setting.AIRPORT_SUBSCRIPTION_URL)
 
     @LazyProperty
@@ -259,8 +347,14 @@ class ConfigHandler(withMetaclass(Singleton)):
     def airportBasePort(self):
         return int(os.getenv("AIRPORT_BASE_PORT", setting.AIRPORT_BASE_PORT))
 
-    @LazyProperty
+    @_OverridableProperty
     def airportMaxNodes(self):
+        value, found = self._runtimeOverride("airportMaxNodes")
+        if found:
+            try:
+                return max(int(value), 1)
+            except (TypeError, ValueError):
+                pass
         return max(int(os.getenv("AIRPORT_MAX_NODES", setting.AIRPORT_MAX_NODES)), 1)
 
     @LazyProperty

@@ -5,7 +5,7 @@
   <p>
     <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
     <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
-    <img src="https://img.shields.io/badge/tests-639%20passed-brightgreen.svg" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-649%20passed-brightgreen.svg" alt="Tests" />
   </p>
 </div>
 
@@ -279,6 +279,7 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 - 代理列表：搜索、协议/来源/状态筛选、分页、删除；
 - 网关与 WAF 指标：请求量、成功率、延迟、WAF 事件；
 - **代理链统计**：链路请求、多级占比、平均级数、级数分布、Top 链路、第一级使用情况；
+- **在线配置**：机场节点（启用、订阅地址、最大节点数）与多级代理链（启用、级数、逐级策略/来源）可直接在工作台表单中保存生效，无需改 `setting.py`；
 - 在线切换策略；SSE 实时推送；
 - 指标存储在 `data/monitor.db`（SQLite），默认保留 7 天。
 
@@ -358,7 +359,7 @@ pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
 pytest                             # 全部测试
 ```
 
-当前测试规模：**639 个用例通过**（单元 + API）。
+当前测试规模：**649 个用例通过**（单元 + API）。
 
 ## 常见问题
 

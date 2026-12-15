@@ -52,6 +52,13 @@
     - 工作台新增「代理链统计」面板：链路请求、多级占比、平均级数、级数分布、Top 链路、第一级使用情况
     - 新增 `GET /dashboard/api/chains` 接口；`/dashboard/api/overview` 与 SSE `gateway` 事件同步携带链路统计
     - 策略与配置面板展示多级代理开关、逐级策略与逐级来源配置
+17. **监控工作台支持在线配置**; (2026-12-11)
+    - 工作台「策略与配置」面板新增可编辑表单：机场节点（启用、订阅地址、最大节点数）与多级代理链（启用、最大级数、随机级数、机场优先、逐级策略、逐级来源）
+    - 新增运行时配置覆盖（SQLite `runtime_config_override`）：优先级高于 `setting.py`/环境变量，重启后保留，可一键恢复默认
+    - 新增 `POST /dashboard/api/config`（部分更新 + 参数校验）与 `POST /dashboard/api/config/reset`；`GET /dashboard/api/config` 返回 `airport`、`chain`、`runtime_overrides`
+    - 网关在请求入口热加载链路配置（约 2 秒缓存），无需重启；机场配置变更后调度器下一轮采集生效，禁用机场节点时自动停止 sing-box
+    - `ConfigHandler` 相关配置改为动态读取（支持运行时覆盖）；`MonitorStore.getRuntimeConfig/setRuntimeConfig/clearRuntimeConfig`
+    - 补充存储、配置、网关与 API 测试；重新构建工作台静态资源
 
 ## 2.6.0 (2026-10-26)
 

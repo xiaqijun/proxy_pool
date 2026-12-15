@@ -2,6 +2,8 @@
 
 配置文件 `setting.py` 位于项目的主目录下，配置主要分为以下几类：**服务配置**、**代理更换策略**、**代理网关**、**多级代理**、**机场节点**、**WAF 检测**、**监控工作台**、**数据库配置**、**采集配置**、**校验配置**、**调度配置**。
 
+> **前端运行时覆盖**：`AIRPORT_ENABLED`、`AIRPORT_SUBSCRIPTION_URL`、`AIRPORT_MAX_NODES` 以及全部 `GATEWAY_CHAIN_*` 配置可以在监控工作台的「策略与配置」面板中直接修改。前端保存的值存入监控 SQLite（`runtime_config_override`），优先级高于 `setting.py` 和环境变量；`GATEWAY_CHAIN_*` 修改后网关热生效，机场配置修改后调度器在下一轮采集按新配置执行。点击「恢复配置默认」可清除覆盖。详见 [监控工作台](dashboard.md)。
+
 ## 服务配置
 
 ### `HOST`

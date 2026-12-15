@@ -246,6 +246,101 @@ class TestMonitorData:
         assert first_hops["1.1.1.1:80"] == 2
 
 
+class TestMonitorRuntimeConfig:
+    """前端保存机场订阅 / 多级代理链运行时配置"""
+
+    def test_requires_login(self, client):
+        resp = client.post("/dashboard/api/config", json={"airport": {"enabled": True}})
+        assert resp.status_code == 401
+
+    def test_update_airport_and_chain_then_reset(self, client, mocks):
+        _login(client)
+        mocks["getAll"].return_value = _proxy_list()
+
+        payload = {
+            "airport": {
+                "enabled": True,
+                "subscription_url": "https://airport.example/sub?token=abc",
+                "max_nodes": 8,
+            },
+            "chain": {
+                "enabled": True,
+                "max": 3,
+                "random": False,
+                "prefer_airport": False,
+                "hop_strategies": ["round_robin", "random"],
+                "hop_sources": ["airport", "-"],
+            },
+        }
+        resp = client.post("/dashboard/api/config", json=payload)
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["code"] == 0
+        cfg = data["config"]
+        assert cfg["airport"]["enabled"] is True
+        assert cfg["airport"]["subscription_url"] == "https://airport.example/sub?token=abc"
+        assert cfg["airport"]["max_nodes"] == 8
+        assert cfg["chain"]["enabled"] is True
+        assert cfg["chain"]["max"] == 3
+        assert cfg["chain"]["random"] is False
+        assert cfg["chain"]["prefer_airport"] is False
+        assert cfg["chain"]["hop_strategies"] == ["round_robin", "random"]
+        assert cfg["chain"]["hop_sources"] == ["airport", None]
+        assert "airportEnabled" in cfg["runtime_overrides"]
+        assert "gatewayChainEnabled" in cfg["runtime_overrides"]
+
+        # overview 与 config 接口都反映运行时配置
+        overview = client.get("/dashboard/api/overview").get_json()
+        assert overview["config"]["airport"]["enabled"] is True
+        config_data = client.get("/dashboard/api/config").get_json()["config"]
+        assert config_data["chain"]["enabled"] is True
+        assert config_data["airport"]["max_nodes"] == 8
+
+        # 部分更新：只改 chain.max，其它覆盖保留
+        resp = client.post("/dashboard/api/config", json={"chain": {"max": 2}})
+        assert resp.status_code == 200
+        cfg2 = resp.get_json()["config"]
+        assert cfg2["chain"]["max"] == 2
+        assert cfg2["airport"]["enabled"] is True
+
+        # 恢复默认
+        resp = client.post("/dashboard/api/config/reset")
+        assert resp.status_code == 200
+        cfg3 = resp.get_json()["config"]
+        assert cfg3["airport"]["enabled"] is False
+        assert cfg3["airport"]["subscription_url"] == ""
+        assert cfg3["chain"]["enabled"] is False
+        assert cfg3["chain"]["max"] == 2
+        assert cfg3["runtime_overrides"] == []
+
+    def test_invalid_subscription_url(self, client):
+        _login(client)
+        resp = client.post(
+            "/dashboard/api/config",
+            json={"airport": {"subscription_url": "ftp://bad.example/sub"}},
+        )
+        assert resp.status_code == 400
+        assert "http" in resp.get_json()["src"]
+
+    def test_invalid_hop_strategy(self, client):
+        _login(client)
+        resp = client.post(
+            "/dashboard/api/config",
+            json={"chain": {"hop_strategies": ["not-a-strategy"]}},
+        )
+        assert resp.status_code == 400
+        assert "未知策略" in resp.get_json()["src"]
+
+    def test_invalid_values_do_not_save(self, client):
+        _login(client)
+        resp = client.post("/dashboard/api/config", json={"chain": {"max": 999}})
+        assert resp.status_code == 400
+        assert "最大级数" in resp.get_json()["src"]
+
+        config_data = client.get("/dashboard/api/config").get_json()["config"]
+        assert config_data["runtime_overrides"] == []
+
+
 class TestMonitorStream:
 
     def test_stream_requires_login(self, client):

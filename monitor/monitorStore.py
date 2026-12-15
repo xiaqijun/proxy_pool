@@ -134,6 +134,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 STRATEGY_SETTING = "strategy_override"
+RUNTIME_CONFIG_SETTING = "runtime_config_override"
 
 
 class MonitorStore(withMetaclass(Singleton)):
@@ -152,6 +153,9 @@ class MonitorStore(withMetaclass(Singleton)):
         self._strategy_lock = threading.RLock()
         self._strategy_cache_time = 0
         self._strategy_cache_value = None
+        self._runtime_config_lock = threading.RLock()
+        self._runtime_config_cache_time = 0
+        self._runtime_config_cache_value = {}
 
         self._last_snapshot_minute = None
         self._last_prune = 0
@@ -674,6 +678,53 @@ class MonitorStore(withMetaclass(Singleton)):
         except Exception as error:
             self.log.warning("Read recent WAF events failed: %s" % error, exc_info=True)
             return []
+
+    # ######################## runtime config override ########################
+
+    def getRuntimeConfig(self):
+        """
+        读取前端保存的运行时配置覆盖（字典），2 秒进程内缓存
+
+        覆盖内容示例：{"airportEnabled": true, "airportSubscriptionUrl": "https://...",
+        "gatewayChainEnabled": true, "gatewayChainMax": 2, ...}
+        """
+        if not self.enabled:
+            return {}
+
+        now = time.time()
+        with self._runtime_config_lock:
+            if now - self._runtime_config_cache_time < 2:
+                return dict(self._runtime_config_cache_value)
+            raw = self.getSetting(RUNTIME_CONFIG_SETTING)
+            value = {}
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        value = parsed
+                except Exception:
+                    value = {}
+            self._runtime_config_cache_value = value
+            self._runtime_config_cache_time = now
+            return dict(value)
+
+    def setRuntimeConfig(self, overrides):
+        """保存运行时配置覆盖；传空字典等价于清除覆盖"""
+        if not self.enabled:
+            return False
+        value = dict(overrides) if isinstance(overrides, dict) else {}
+        if value:
+            raw = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            ok = self.setSetting(RUNTIME_CONFIG_SETTING, raw)
+        else:
+            ok = self.deleteSetting(RUNTIME_CONFIG_SETTING)
+        with self._runtime_config_lock:
+            self._runtime_config_cache_value = value
+            self._runtime_config_cache_time = time.time()
+        return ok
+
+    def clearRuntimeConfig(self):
+        return self.setRuntimeConfig({})
 
     # ######################## settings / runtime strategy ########################
 

@@ -936,3 +936,120 @@ code,
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 前端可编辑配置（机场节点 / 多级代理链） ---------- */
+
+.runtime-config {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.config-form-card {
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(7, 12, 22, 0.45);
+}
+
+.config-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.config-form-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.config-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.config-check input {
+  accent-color: #3b82f6;
+}
+
+.config-inline-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 8px;
+}
+
+.config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 9px;
+  min-width: 0;
+}
+
+.config-field > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.config-field.narrow {
+  max-width: 180px;
+}
+
+.config-field.inline {
+  margin-bottom: 0;
+}
+
+.config-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  outline: none;
+  color: var(--text);
+  background: rgba(7, 12, 22, 0.65);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.config-input:focus {
+  border-color: rgba(96, 165, 250, 0.7);
+}
+
+.config-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.config-form-foot .muted {
+  flex: 1;
+  min-width: 180px;
+  line-height: 1.5;
+}
+
+.runtime-reset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+}

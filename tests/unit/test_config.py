@@ -337,3 +337,54 @@ class TestAirportAndChainConfig:
         conf = ConfigHandler()
         assert conf.gatewayChainHopStrategies == []
         assert conf.gatewayChainHopSources == []
+
+    def test_runtime_config_overrides_airport_and_chain(self):
+        from monitor.monitorStore import MonitorStore
+        store = MonitorStore()
+        store.setRuntimeConfig({
+            "airportEnabled": True,
+            "airportSubscriptionUrl": "https://airport.example/sub",
+            "airportMaxNodes": 7,
+            "gatewayChainEnabled": True,
+            "gatewayChainMax": 3,
+            "gatewayChainRandom": False,
+            "gatewayChainPreferAirport": False,
+            "gatewayChainHopStrategies": ["round_robin", None, "weighted"],
+            "gatewayChainHopSources": ["airport", None],
+        })
+        conf = ConfigHandler()
+
+        assert conf.airportEnabled is True
+        assert conf.airportSubscriptionUrl == "https://airport.example/sub"
+        assert conf.airportMaxNodes == 7
+        assert conf.gatewayChainEnabled is True
+        assert conf.gatewayChainMax == 3
+        assert conf.gatewayChainRandom is False
+        assert conf.gatewayChainPreferAirport is False
+        assert conf.gatewayChainHopStrategies == ["round_robin", None, "weighted"]
+        assert conf.gatewayChainHopSources == ["airport", None]
+
+        store.clearRuntimeConfig()
+        # 清除覆盖后回落到 setting.py / 环境变量默认值
+        assert conf.airportEnabled is False
+        assert conf.airportSubscriptionUrl == ""
+        assert conf.gatewayChainEnabled is False
+        assert conf.gatewayChainMax == 2
+        assert conf.gatewayChainHopStrategies == []
+
+    def test_runtime_override_removed_falls_back_to_env(self):
+        os.environ["AIRPORT_ENABLED"] = "false"
+        os.environ["GATEWAY_CHAIN_MAX"] = "4"
+        from monitor.monitorStore import MonitorStore
+        store = MonitorStore()
+        store.setRuntimeConfig({"airportEnabled": True, "gatewayChainMax": 2})
+        conf = ConfigHandler()
+        assert conf.airportEnabled is True
+        assert conf.gatewayChainMax == 2
+
+        store.setRuntimeConfig({"gatewayChainMax": 3})
+        assert conf.airportEnabled is False
+        assert conf.gatewayChainMax == 3
+
+        store.clearRuntimeConfig()
+        assert conf.gatewayChainMax == 4

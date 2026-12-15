@@ -56,6 +56,15 @@ export const api = {
   chains: (hours = 24, top = 10) =>
     request(`/dashboard/api/chains?hours=${hours}&top=${top}`),
   config: () => request("/dashboard/api/config"),
+  saveConfig: (payload) =>
+    request("/dashboard/api/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resetConfig: () =>
+    request("/dashboard/api/config/reset", {
+      method: "POST",
+    }),
   setStrategy: (strategy) =>
     request("/dashboard/api/strategy", {
       method: "POST",

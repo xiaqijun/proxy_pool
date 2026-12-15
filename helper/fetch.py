@@ -154,6 +154,15 @@ class Fetcher(object):
             list: [(proxy_address, node_name)]
         """
         if not getattr(self.conf, "airportEnabled", False):
+            # 前端关闭机场功能后，若 sing-box 仍在运行需要停止，旧节点会被校验淘汰
+            try:
+                from airport.manager import getManager
+                manager = getManager()
+                if manager.isRunning():
+                    manager.stop()
+                    self.log.info("ProxyFetch - airport disabled, sing-box stopped")
+            except Exception as error:
+                self.log.warning("ProxyFetch - stop airport error: %s" % error)
             return []
 
         try:

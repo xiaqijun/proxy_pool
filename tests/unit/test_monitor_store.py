@@ -238,6 +238,35 @@ class TestChainStats:
         store.stop()
 
 
+class TestRuntimeConfig:
+
+    def test_set_get_clear(self):
+        store = MonitorStore()
+        assert store.getRuntimeConfig() == {}
+
+        overrides = {
+            "airportEnabled": True,
+            "airportSubscriptionUrl": "https://air.example/sub",
+            "gatewayChainEnabled": True,
+        }
+        assert store.setRuntimeConfig(overrides) is True
+        assert store.getRuntimeConfig() == overrides
+
+        assert store.clearRuntimeConfig() is True
+        assert store.getRuntimeConfig() == {}
+        store.stop()
+
+    def test_persisted_across_store_reload(self):
+        store = MonitorStore()
+        store.setRuntimeConfig({"airportEnabled": True})
+        store.stop()
+        # 新进程/新实例从 SQLite 重新读取
+        Singleton._inst.pop(MonitorStore, None)
+        fresh = MonitorStore()
+        assert fresh.getRuntimeConfig() == {"airportEnabled": True}
+        fresh.stop()
+
+
 class TestMonitorHealth:
 
     def test_health_ok(self):

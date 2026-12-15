@@ -634,6 +634,8 @@ class ProxyGateway(object):
         # 逐级切换：每一级可单独指定策略/来源（按级序号，None 表示跟随默认）
         self.chain_hop_strategies = list(self.conf.gatewayChainHopStrategies or [])
         self.chain_hop_sources = list(self.conf.gatewayChainHopSources or [])
+        # 前端运行时配置：记录当前生效的覆盖签名，变化时在请求入口热更新
+        self._runtime_chain_signature = self._runtimeChainSignature()
         # 转发时剥离的匿名化请求头，构造时快照一次，避免每请求重复读配置
         self.strip_headers = list(self.conf.gatewayStripHeaders or [])
 
@@ -664,6 +666,50 @@ class ProxyGateway(object):
         self.log = LogHandler("gateway")
         self._server = None
 
+    RUNTIME_CHAIN_KEYS = (
+        "gatewayChainEnabled", "gatewayChainMax", "gatewayChainRandom",
+        "gatewayChainPreferAirport", "gatewayChainHopStrategies",
+        "gatewayChainHopSources",
+    )
+
+    def _runtimeChainSignature(self):
+        """返回前端运行时覆盖中与链路相关部分的签名（供热更新判断变化）"""
+        try:
+            from monitor.monitorStore import MonitorStore
+            store = MonitorStore()
+            if not store.enabled:
+                return ()
+            overrides = store.getRuntimeConfig()
+        except Exception:
+            return ()
+        if not isinstance(overrides, dict):
+            return ()
+        return tuple((key, overrides[key]) for key in self.RUNTIME_CHAIN_KEYS
+                     if key in overrides)
+
+    def _applyRuntimeChainConfig(self):
+        """前端保存的链路配置变化后，热更新当前网关实例的多级代理设置"""
+        try:
+            signature = self._runtimeChainSignature()
+        except Exception:
+            return
+        if signature == self._runtime_chain_signature:
+            return
+        self._runtime_chain_signature = signature
+        try:
+            self.chain_enabled = bool(self.conf.gatewayChainEnabled)
+            self.chain_max = max(int(self.conf.gatewayChainMax), 1)
+            self.chain_random = bool(self.conf.gatewayChainRandom)
+            self.chain_prefer_airport = bool(self.conf.gatewayChainPreferAirport)
+            self.chain_hop_strategies = list(self.conf.gatewayChainHopStrategies or [])
+            self.chain_hop_sources = list(self.conf.gatewayChainHopSources or [])
+            self.log.info(
+                "Chain config reloaded (enabled=%s max=%s random=%s prefer_airport=%s)" % (
+                    self.chain_enabled, self.chain_max, self.chain_random,
+                    self.chain_prefer_airport))
+        except Exception as error:
+            self.log.warning("Apply runtime chain config failed: %s" % error)
+
     async def start(self):
         self._server = await asyncio.start_server(
             self.handleClient, self.host, self.port, limit=MAX_HEADER_SIZE
@@ -689,6 +735,8 @@ class ProxyGateway(object):
 
     async def handleClient(self, reader, writer):
         peer = writer.get_extra_info("peername")
+        # 每个请求入口检查前端保存的运行时链路配置（2 秒缓存，开销极小）
+        self._applyRuntimeChainConfig()
         try:
             try:
                 raw_head = await asyncio.wait_for(

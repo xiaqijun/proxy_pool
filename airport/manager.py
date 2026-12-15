@@ -222,8 +222,19 @@ class AirportManager(object):
         """
         with self._lock:
             if not self.isEnabled():
-                self._error = "机场功能未启用，请设置 AIRPORT_ENABLED=true"
+                if self.isRunning():
+                    self.log.info("Airport - 机场功能已关闭，停止 sing-box")
+                    self.stop()
+                self._error = None
                 return False
+            # 前端修改订阅地址后强制重新拉取订阅
+            subscriptionUrl = str(getattr(self.conf, "airportSubscriptionUrl", "") or "").strip()
+            lastUrl = getattr(self, "_lastSubscriptionUrl", None)
+            if lastUrl is None:
+                self._lastSubscriptionUrl = subscriptionUrl
+            elif subscriptionUrl != lastUrl:
+                self._lastSubscriptionUrl = subscriptionUrl
+                force = True
             try:
                 subscriptionFile = self._path("airportSubscriptionFile")
                 configPath = self._path("airportConfigPath")

@@ -748,6 +748,44 @@ class TestSelectChainHops:
         assert gateway.chain_hop_sources == ["airport", None]
 
 
+class TestRuntimeChainConfig:
+    """前端运行时配置热更新：每级策略/来源变化后网关自动生效并可恢复默认"""
+
+    def test_override_applied_and_reverted(self):
+        from monitor.monitorStore import MonitorStore
+        gateway = _makeGateway(chain_enabled=False, chain_max=2,
+                               chain_prefer_airport=False)
+        store = MonitorStore()
+        store.setRuntimeConfig({
+            "gatewayChainEnabled": True,
+            "gatewayChainMax": 3,
+            "gatewayChainRandom": False,
+            "gatewayChainPreferAirport": False,
+            "gatewayChainHopStrategies": ["round_robin", "random"],
+            "gatewayChainHopSources": ["airport", None],
+        })
+
+        gateway._applyRuntimeChainConfig()
+
+        assert gateway.chain_enabled is True
+        assert gateway.chain_max == 3
+        assert gateway.chain_random is False
+        assert gateway.chain_prefer_airport is False
+        assert gateway.chain_hop_strategies == ["round_robin", "random"]
+        assert gateway.chain_hop_sources == ["airport", None]
+
+        store.clearRuntimeConfig()
+        gateway._applyRuntimeChainConfig()
+
+        # 清除覆盖后恢复 setting.py / 环境变量默认值
+        assert gateway.chain_enabled is False
+        assert gateway.chain_max == 2
+        assert gateway.chain_random is True
+        assert gateway.chain_prefer_airport is True
+        assert gateway.chain_hop_strategies == []
+        assert gateway.chain_hop_sources == []
+
+
 class TestChainLabel:
     """链路日志标签"""
 

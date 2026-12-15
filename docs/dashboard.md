@@ -107,6 +107,46 @@ MONITOR_AUTH_PASSWORD=your-strong-password
 - 查看网关地址、重试、超时、WAF 阈值、请求体重放上限、指标保留天数等配置
 - 查看多级代理开关、逐级策略（`GATEWAY_CHAIN_HOP_STRATEGIES`）与逐级来源（`GATEWAY_CHAIN_HOP_SOURCES`）
 
+#### 前端在线配置（机场节点 / 多级代理链）
+
+工作台直接提供可编辑表单，无需再改 `setting.py`：
+
+- **机场节点**：启用开关、订阅地址、最大节点数；保存后调度器在下一轮采集（≤5 分钟）按新配置拉取订阅并启动 sing-box；停用后调度器下一轮会停止 sing-box，旧节点会被校验淘汰；
+- **多级代理链**：启用开关、最大级数、随机级数、第一级优先机场节点、逐级策略、逐级来源；保存后网关在下一个请求自动热加载（读取缓存约 2 秒），无需重启网关进程；
+- 表单下方提供「恢复配置默认」按钮，清除所有前端保存的运行时覆盖，回落到 `setting.py` / 环境变量默认值（不影响策略切换的运行时覆盖）。
+
+实现说明：
+
+- 运行时覆盖保存在监控 SQLite（`data/monitor.db`）的 `settings` 表，key 为 `runtime_config_override`，重启进程后依然生效；优先级高于 `setting.py` 与环境变量；
+- 保存后响应返回最新 `config`，概览/SSE 推送也会更新；调度器与网关各自通过 2 秒进程内缓存读取覆盖，因此机场配置最多延迟到下一轮采集生效，链路配置在下一个请求生效；
+- 订阅地址可能包含机场令牌，请保护好 `data/monitor.db` 与工作台账号，不要把数据库文件提交到仓库；
+- 当前可通过前端覆盖的配置项：`AIRPORT_ENABLED`、`AIRPORT_SUBSCRIPTION_URL`、`AIRPORT_MAX_NODES`、`GATEWAY_CHAIN_ENABLED`、`GATEWAY_CHAIN_MAX`、`GATEWAY_CHAIN_RANDOM`、`GATEWAY_CHAIN_PREFER_AIRPORT`、`GATEWAY_CHAIN_HOP_STRATEGIES`、`GATEWAY_CHAIN_HOP_SOURCES`。
+
+配置接口（需登录）：
+
+```http
+POST /dashboard/api/config
+Content-Type: application/json
+
+{
+  "airport": {
+    "enabled": true,
+    "subscription_url": "https://airport.example/api/v1/client/subscribe?token=xxx",
+    "max_nodes": 20
+  },
+  "chain": {
+    "enabled": true,
+    "max": 2,
+    "random": true,
+    "prefer_airport": true,
+    "hop_strategies": ["round_robin", "random"],
+    "hop_sources": ["airport", ""]
+  }
+}
+```
+
+可只提交 `airport` 或 `chain` 部分字段（部分更新）；校验失败返回 400（如订阅地址非 http/https、未知策略、级数越界等）。`POST /dashboard/api/config/reset` 清除运行时配置覆盖。
+
 运行时策略覆盖写入 SQLite，API 和网关进程会在约 2 秒内生效。
 
 ## 指标存储
@@ -153,7 +193,8 @@ MONITOR_DB_PATH = "data/monitor.db"
 | `/dashboard/api/trends` | GET | 代理池和网关趋势 |
 | `/dashboard/api/waf` | GET | WAF 规则统计和最近事件 |
 | `/dashboard/api/chains` | GET | 代理链统计（级数分布 / Top 链路 / 第一级使用） |
-| `/dashboard/api/config` | GET | 配置摘要 |
+| `/dashboard/api/config` | GET / POST | 读取配置摘要；保存机场节点/多级代理链运行时配置 |
+| `/dashboard/api/config/reset` | POST | 清除前端保存的运行时配置覆盖 |
 | `/dashboard/api/strategy` | POST | 设置或重置运行时策略 |
 | `/dashboard/api/health` | GET | 工作台存储健康状态 |
 

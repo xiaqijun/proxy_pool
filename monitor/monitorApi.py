@@ -187,6 +187,15 @@ def _configSummary(store=None):
             "hop_strategies": conf.gatewayChainHopStrategies,
             "hop_sources": conf.gatewayChainHopSources,
         },
+        "airport": {
+            "enabled": conf.airportEnabled,
+            "subscription_url": conf.airportSubscriptionUrl,
+            "subscription_file": conf.airportSubscriptionFile,
+            "max_nodes": conf.airportMaxNodes,
+            "base_port": conf.airportBasePort,
+            "refresh_hours": conf.airportRefreshHours,
+        },
+        "runtime_overrides": sorted(store.getRuntimeConfig().keys()) if store else [],
         "monitor": {
             "enabled": conf.monitorEnabled,
             "retention_days": conf.monitorRetentionDays,
@@ -194,6 +203,99 @@ def _configSummary(store=None):
             "cookie_secure": conf.monitorCookieSecure,
         },
     }
+
+
+def _configBool(value, field):
+    if isinstance(value, bool):
+        return value
+    if value in (0, 1):
+        return bool(value)
+    raise ValueError("%s 必须是布尔值" % field)
+
+
+def _buildConfigOverrides(payload):
+    """
+    校验前端提交的配置并转换为运行时覆盖字典（内部配置属性名）
+
+    支持：
+      airport: enabled / subscription_url / max_nodes
+      chain:   enabled / max / random / prefer_airport / hop_strategies / hop_sources
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("配置格式错误")
+    overrides = {}
+
+    airport = payload.get("airport")
+    if airport is not None:
+        if not isinstance(airport, dict):
+            raise ValueError("airport 配置格式错误")
+        if "enabled" in airport:
+            overrides["airportEnabled"] = _configBool(airport["enabled"], "airport.enabled")
+        if "subscription_url" in airport:
+            url = str(airport["subscription_url"] or "").strip()
+            if len(url) > 2048:
+                raise ValueError("订阅地址过长")
+            if url and not (url.startswith("http://") or url.startswith("https://")):
+                raise ValueError("订阅地址必须以 http:// 或 https:// 开头")
+            overrides["airportSubscriptionUrl"] = url
+        if "max_nodes" in airport:
+            try:
+                nodes = int(airport["max_nodes"])
+            except (TypeError, ValueError):
+                raise ValueError("最大节点数必须是整数")
+            if nodes < 1 or nodes > 200:
+                raise ValueError("最大节点数需在 1~200 之间")
+            overrides["airportMaxNodes"] = nodes
+
+    chain = payload.get("chain")
+    if chain is not None:
+        if not isinstance(chain, dict):
+            raise ValueError("chain 配置格式错误")
+        if "enabled" in chain:
+            overrides["gatewayChainEnabled"] = _configBool(chain["enabled"], "chain.enabled")
+        if "max" in chain:
+            try:
+                depth = int(chain["max"])
+            except (TypeError, ValueError):
+                raise ValueError("最大级数必须是整数")
+            if depth < 1 or depth > 10:
+                raise ValueError("最大级数需在 1~10 之间")
+            overrides["gatewayChainMax"] = depth
+        if "random" in chain:
+            overrides["gatewayChainRandom"] = _configBool(chain["random"], "chain.random")
+        if "prefer_airport" in chain:
+            overrides["gatewayChainPreferAirport"] = _configBool(
+                chain["prefer_airport"], "chain.prefer_airport")
+        if "hop_strategies" in chain:
+            raw = chain["hop_strategies"]
+            if not isinstance(raw, list) or len(raw) > 20:
+                raise ValueError("逐级策略必须是最多 20 项的列表")
+            result = []
+            for item in raw:
+                if item is None or str(item).strip().lower() in ("", "-", "default", "none"):
+                    result.append(None)
+                    continue
+                try:
+                    result.append(normalizeStrategy(str(item)))
+                except UnknownStrategyError:
+                    raise ValueError("未知策略: %s" % item)
+            overrides["gatewayChainHopStrategies"] = result
+        if "hop_sources" in chain:
+            raw = chain["hop_sources"]
+            if not isinstance(raw, list) or len(raw) > 20:
+                raise ValueError("逐级来源必须是最多 20 项的列表")
+            result = []
+            for item in raw:
+                if item is None or str(item).strip().lower() in ("", "-", "any", "*"):
+                    result.append(None)
+                    continue
+                value = str(item).strip()
+                if len(value) > 64:
+                    raise ValueError("逐级来源项过长")
+                result.append(value)
+            overrides["gatewayChainHopSources"] = result
+
+    return overrides
 
 
 def _poolStats(proxies):
@@ -597,12 +699,35 @@ def chains():
     }
 
 
-@monitor_bp.route("/api/config")
+@monitor_bp.route("/api/config", methods=["GET", "POST"])
 @login_required
 def config():
     store = MonitorStore()
     if not store.enabled:
         return _monitorDisabled()
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        try:
+            patch = _buildConfigOverrides(data)
+        except ValueError as error:
+            return {"code": 400, "src": str(error)}, 400
+
+        overrides = store.getRuntimeConfig()
+        overrides.update(patch)
+        if not store.setRuntimeConfig(overrides):
+            return {"code": 503, "src": "monitor store unavailable"}, 503
+        return {"code": 0, "config": _configSummary(store)}
+    return {"code": 0, "config": _configSummary(store)}
+
+
+@monitor_bp.route("/api/config/reset", methods=["POST"])
+@login_required
+def resetConfig():
+    store = MonitorStore()
+    if not store.enabled:
+        return _monitorDisabled()
+    if not store.clearRuntimeConfig():
+        return {"code": 503, "src": "monitor store unavailable"}, 503
     return {"code": 0, "config": _configSummary(store)}
 
 

@@ -261,6 +261,12 @@ export default function App() {
     }
   };
 
+  const handleConfigSaved = (nextConfig) => {
+    setOverview((previous) =>
+      previous ? { ...previous, config: nextConfig } : previous
+    );
+  };
+
   const handleStrategy = async (strategy) => {
     setStrategyBusy(true);
     try {
@@ -426,6 +432,8 @@ export default function App() {
             config={config}
             strategy={strategy}
             onStrategy={handleStrategy}
+            onConfigSaved={handleConfigSaved}
+            notify={notify}
             busy={strategyBusy}
           />
         </section>
