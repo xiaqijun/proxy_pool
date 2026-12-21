@@ -23,6 +23,7 @@ import random
 import ssl
 import struct
 import time
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 from handler.configHandler import ConfigHandler
@@ -39,6 +40,12 @@ from helper.waf import NO_WAF, WafDetector, buildWafRules
 CRLF = "\r\n"
 BUFFER_SIZE = 64 * 1024
 MAX_HEADER_SIZE = 64 * 1024
+
+# 单次请求的总时限（由 X-ProxyPool-Timeout 请求头触发；只作用于本次连接）
+_REQUEST_DEADLINE = ContextVar("proxy_gateway_deadline", default=None)
+_REQUEST_BUDGET = ContextVar("proxy_gateway_budget", default=None)
+_REQUEST_STATE = ContextVar("proxy_gateway_state", default=None)
+INTERNAL_TIMEOUT_HEADER = "x-proxypool-timeout"
 
 CONNECT_ESTABLISHED_HEAD = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 
@@ -782,6 +789,56 @@ class ProxyGateway(object):
             self.log.error("Proxy gateway error: %s" % error, exc_info=True)
             raise
 
+    @staticmethod
+    def _extractRequestBudget(request_head):
+        """
+        读取内部请求头 X-ProxyPool-Timeout（秒）作为本次请求的总时限，
+        并从待转发请求头中移除，避免泄露给上游/目标站。无该头时返回 None。
+        """
+        raw = request_head.getHeader("X-ProxyPool-Timeout")
+        if raw is not None:
+            request_head.headers = [
+                (name, value) for name, value in request_head.headers
+                if str(name).strip().lower() != INTERNAL_TIMEOUT_HEADER
+            ]
+        if raw is None:
+            return None
+        try:
+            budget = float(str(raw).split(",")[0].strip())
+        except (TypeError, ValueError):
+            return None
+        if budget != budget or budget <= 0:
+            return None
+        return min(max(budget, 0.2), 300.0)
+
+    @staticmethod
+    def _markResponded():
+        """标记本次请求已开始向客户端写响应（超时后不能再写 504）"""
+        state = _REQUEST_STATE.get()
+        if isinstance(state, dict):
+            state["responded"] = True
+
+    def _connectTimeout(self):
+        value = float(self.connect_timeout)
+        deadline = _REQUEST_DEADLINE.get()
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            value = min(value, max(remaining, 0.05))
+        return max(value, 0.05)
+
+    def _headerTimeout(self):
+        """读取响应头/上游握手的单次超时：带总时限时按重试次数分摊，避免死代理耗尽全部预算"""
+        value = float(self.header_timeout)
+        budget = _REQUEST_BUDGET.get()
+        if budget is not None:
+            share = max(2.0, float(budget) * 0.9 / max(int(self.retry), 1))
+            value = min(value, share)
+        deadline = _REQUEST_DEADLINE.get()
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            value = min(value, max(remaining, 0.05))
+        return max(value, 0.05)
+
     async def handleClient(self, reader, writer):
         peer = writer.get_extra_info("peername")
         # 每个请求入口检查前端保存的运行时链路配置（2 秒缓存，开销极小）
@@ -817,10 +874,43 @@ class ProxyGateway(object):
                 )
                 return
 
-            if request_head.method.upper() == "CONNECT":
-                await self.handleConnect(request_head, reader, writer, peer)
-            else:
-                await self.handleHttp(request_head, reader, writer, peer)
+            budget = self._extractRequestBudget(request_head)
+            state = {"responded": False}
+            state_token = _REQUEST_STATE.set(state)
+            budget_token = _REQUEST_BUDGET.set(budget) if budget is not None else None
+            deadline_token = (_REQUEST_DEADLINE.set(time.monotonic() + budget)
+                              if budget is not None else None)
+            request_started = time.monotonic()
+            try:
+                if request_head.method.upper() == "CONNECT":
+                    handler_coro = self.handleConnect(request_head, reader, writer, peer)
+                else:
+                    handler_coro = self.handleHttp(request_head, reader, writer, peer)
+                try:
+                    if budget is not None:
+                        await asyncio.wait_for(handler_coro, timeout=budget)
+                    else:
+                        await handler_coro
+                except asyncio.TimeoutError:
+                    # 已开始向客户端写响应时不能追加 504，直接关闭连接
+                    self.log.warning("Gateway request timeout after %ss from %s: %s %s" % (
+                        budget, peer, request_head.method, request_head.target))
+                    if not state["responded"]:
+                        self.recordGateway(
+                            request_head.target, "", 504, False, 0, [],
+                            int((time.monotonic() - request_started) * 1000), False,
+                        )
+                        with contextlib.suppress(Exception):
+                            await self.sendError(
+                                writer, 504, "Gateway Timeout",
+                                extra_headers={"X-ProxyPool-Error": "gateway-timeout"},
+                            )
+            finally:
+                _REQUEST_STATE.reset(state_token)
+                if budget_token is not None:
+                    _REQUEST_BUDGET.reset(budget_token)
+                if deadline_token is not None:
+                    _REQUEST_DEADLINE.reset(deadline_token)
         except Exception as error:
             self.log.error("Gateway request error from %s: %s" % (peer, error), exc_info=True)
             with contextlib.suppress(Exception):
@@ -1028,6 +1118,7 @@ class ProxyGateway(object):
 
                 response_started = True
                 client_responded = True
+                self._markResponded()
                 client_writer.write(response_head)
                 if prefix:
                     client_writer.write(prefix)
@@ -1103,7 +1194,7 @@ class ProxyGateway(object):
 
         try:
             return await asyncio.wait_for(
-                reader.readexactly(length), timeout=self.header_timeout
+                reader.readexactly(length), timeout=self._headerTimeout()
             )
         except (asyncio.IncompleteReadError, ConnectionError) as error:
             raise RequestBodyError(str(error))
@@ -1128,7 +1219,7 @@ class ProxyGateway(object):
         """读取最终响应头，1xx 中间响应直接转发给客户端"""
         while True:
             response_head = await asyncio.wait_for(
-                reader.readuntil(b"\r\n\r\n"), timeout=self.header_timeout
+                reader.readuntil(b"\r\n\r\n"), timeout=self._headerTimeout()
             )
             status_line, headers = splitHeader(response_head)
             status = parseStatusLine(status_line)
@@ -1156,7 +1247,7 @@ class ProxyGateway(object):
             return b""
 
         size = self.waf_body_prefix_size
-        timeout = self.waf_body_read_timeout
+        timeout = min(self.waf_body_read_timeout, self._headerTimeout())
 
         if content_length and content_length.isdigit():
             length = int(content_length)
@@ -1279,6 +1370,7 @@ class ProxyGateway(object):
                     continue
 
                 try:
+                    self._markResponded()
                     client_writer.write(CONNECT_ESTABLISHED_HEAD)
                     await client_writer.drain()
                 except Exception as error:
@@ -1314,6 +1406,7 @@ class ProxyGateway(object):
                     continue
 
                 try:
+                    self._markResponded()
                     client_writer.write(CONNECT_ESTABLISHED_HEAD)
                     await client_writer.drain()
                 except Exception as error:
@@ -1346,7 +1439,7 @@ class ProxyGateway(object):
                 upstream_writer.write(buildConnectHead(target, auth=auth))
                 await upstream_writer.drain()
                 response_head = await asyncio.wait_for(
-                    upstream_reader.readuntil(b"\r\n\r\n"), timeout=self.header_timeout
+                    upstream_reader.readuntil(b"\r\n\r\n"), timeout=self._headerTimeout()
                 )
             except Exception as error:
                 last_error = error
@@ -1507,14 +1600,14 @@ class ProxyGateway(object):
         if version == SOCKS_VERSION_4:
             await asyncio.wait_for(
                 socks4Handshake(reader, writer, target_host, target_port),
-                timeout=self.connect_timeout,
+                timeout=self._connectTimeout(),
             )
             return
 
         if version == SOCKS_VERSION_5:
             await asyncio.wait_for(
                 socks5Handshake(reader, writer, target_host, target_port, auth),
-                timeout=self.connect_timeout,
+                timeout=self._connectTimeout(),
             )
             return
 
@@ -1522,7 +1615,7 @@ class ProxyGateway(object):
         writer.write(buildConnectHead(target, auth=auth))
         await writer.drain()
         response_head = await asyncio.wait_for(
-            reader.readuntil(b"\r\n\r\n"), timeout=self.header_timeout
+            reader.readuntil(b"\r\n\r\n"), timeout=self._headerTimeout()
         )
         try:
             status_line, _ = splitHeader(response_head)
@@ -1568,14 +1661,14 @@ class ProxyGateway(object):
         if version == SOCKS_VERSION_4:
             await asyncio.wait_for(
                 socks4Handshake(reader, writer, host, port),
-                timeout=self.connect_timeout,
+                timeout=self._connectTimeout(),
             )
             return auth
 
         if version == SOCKS_VERSION_5:
             await asyncio.wait_for(
                 socks5Handshake(reader, writer, host, port, auth),
-                timeout=self.connect_timeout,
+                timeout=self._connectTimeout(),
             )
             return auth
 
@@ -1583,7 +1676,7 @@ class ProxyGateway(object):
         writer.write(buildConnectHead(target, auth=auth))
         await writer.drain()
         response_head = await asyncio.wait_for(
-            reader.readuntil(b"\r\n\r\n"), timeout=self.header_timeout
+            reader.readuntil(b"\r\n\r\n"), timeout=self._headerTimeout()
         )
         try:
             status_line, _ = splitHeader(response_head)
@@ -1621,7 +1714,7 @@ class ProxyGateway(object):
             ssl_context = createProxySslContext()
         return await asyncio.wait_for(
             asyncio.open_connection(host, port, ssl=ssl_context),
-            timeout=self.connect_timeout,
+            timeout=self._connectTimeout(),
         )
 
     async def openUpstream(self, proxy):
@@ -1639,19 +1732,19 @@ class ProxyGateway(object):
         """
         proxy_host, proxy_port, auth = parseProxyAddress(proxy.proxy)
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(proxy_host, proxy_port), timeout=self.connect_timeout
+            asyncio.open_connection(proxy_host, proxy_port), timeout=self._connectTimeout()
         )
 
         try:
             if socksVersion(proxy) == SOCKS_VERSION_4:
                 await asyncio.wait_for(
                     socks4Handshake(reader, writer, host, port),
-                    timeout=self.connect_timeout,
+                    timeout=self._connectTimeout(),
                 )
             else:
                 await asyncio.wait_for(
                     socks5Handshake(reader, writer, host, port, auth),
-                    timeout=self.connect_timeout,
+                    timeout=self._connectTimeout(),
                 )
         except Exception:
             self.closeWriter(writer)

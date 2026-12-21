@@ -130,7 +130,7 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 | `config_update` | 保存机场节点 / 多级代理链运行时配置（与工作台共用 SQLite，持久化） | `airport`：`enabled`、`subscription_url`、`max_nodes`；`chain`：`enabled`、`max`、`random`、`prefer_airport`、`hop_strategies`、`hop_sources` |
 | `config_reset` | 清除运行时配置覆盖，恢复 `setting.py`/环境变量默认值（不影响策略覆盖） | 无 |
 | `chain_stats` | 网关多级代理链统计：请求、成功率、平均级数、级数分布、Top 链路、第一级 | `hours`（1~168）、`top`（1~50） |
-| `fetch_url` | 通过网关（优先）或池内代理发起 HTTP 请求，返回状态、响应头、响应体（默认上限 64KB，超出 `truncated=true`）、耗时 | `url`（必填）、`method`、`headers`、`body`、`timeout`、`max_bytes`、`strategy`（仅直接代理时） |
+| `fetch_url` | 通过网关（优先）或池内代理发起 HTTP 请求，返回状态、响应头、响应体（默认上限 64KB，超出 `truncated=true`）、耗时；`timeout` 为整次调用总时限，失败返回结构化错误 | `url`（必填）、`method`、`headers`、`body`、`timeout`（总时限，默认 30s）、`max_bytes`、`strategy`（经网关/直连均生效） |
 | `waf_rules_list` | 列出当前生效的 WAF 指纹规则（内置/已修改内置/自定义）及全局阈值、统计 | 无 |
 | `waf_rule_save` | 新增自定义 WAF 指纹或修改已有指纹（与内置规则同名时为覆盖）；可只提交要修改字段 | `name`（必填）、`title`、`enabled`、`headers` [{`name`,`value`,`score`}]、`keywords` [{`value`,`score`}]、`status_codes`、`threshold`（1~20 或省略） |
 | `waf_rule_delete` | 删除自定义 WAF 指纹；对内置指纹则移除修改、恢复默认定义 | `name`（必填） |
@@ -140,6 +140,7 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 - `content[0].text`：格式化 JSON 文本；
 - `structuredContent`：同结构对象，便于程序化读取；
 - 业务错误（如无可用代理、参数校验失败）返回 `isError: true`，不会中断会话；
+- 业务错误结果的 `structuredContent` 含 `error_type` 与 `retryable`，便于 Agent 决策：`error_type` 取 `invalid_argument` / `timeout` / `no_proxy` / `upstream_error` / `internal_error`；超时、无代理、上游连接失败时 `retryable=true`（可增大 `timeout`、指定 `strategy="weighted"` 或稍后重试）；
 - 未知工具/未知方法等协议错误返回 JSON-RPC error（`-32602` / `-32601` 等）。
 
 ### 配置修改的生效时机
@@ -151,10 +152,13 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 
 ### `fetch_url` 行为
 
-1. 若 `GATEWAY_ENABLED=true` 且网关端口可连接，则通过 `http://<GATEWAY_HOST>:<GATEWAY_PORT>` 发起请求，自动享受网关的代理选择、重试、WAF 检测与多级代理链；如配置了 `GATEWAY_AUTH`，会使用该 Basic 认证连接网关。
+1. 若 `GATEWAY_ENABLED=true` 且网关端口可连接，则通过 `http://<GATEWAY_HOST>:<GATEWAY_PORT>` 发起请求，自动享受网关的代理选择、重试、WAF 检测与多级代理链；如配置了 `GATEWAY_AUTH`，会使用该 Basic 认证连接网关。若指定 `strategy`，会通过 `Proxy-Authorization` 用户名临时切换网关的策略（`weighted` 按校验成功率加权，通常比 `random` 更适合不稳定免费代理）。
 2. 否则回退为直接从代理池取一个代理（按 `strategy` 或当前生效策略；HTTPS 目标优先支持 HTTPS 的代理），通过该代理请求。
-3. 仅支持 `http://` / `https://` 目标；响应体默认最多 64KB（`MCP_FETCH_MAX_BYTES`，可在参数中调整到 1MB 以内）；只返回文本解码后的 body。
-4. 网关/代理不可用、超时或目标地址非法时返回 `isError: true` 及原因。
+3. **总时限**：`timeout`（秒，默认 `MCP_FETCH_TIMEOUT=30`，可设 1~120）是整次调用的总预算。经网关时自动附带 `X-ProxyPool-Timeout: <timeout-0.5s>`，网关按重试次数分摊单次尝试的响应头/握手超时，并在超时前返回 `504 Gateway Timeout`（`X-ProxyPool-Error: gateway-timeout`）；MCP 将其转换为 `isError=true`、`error_type="timeout"`、`retryable=true` 的工具结果，同时覆盖直接连接的 `ReadTimeout`。
+4. 仅支持 `http://` / `https://` 目标；响应体默认最多 64KB（`MCP_FETCH_MAX_BYTES`，可在参数中调整到 1MB 以内）；只返回文本解码后的 body；`X-ProxyPool-Timeout` 为网关内部请求头，不会转发给上游代理或目标站。
+5. 网关/代理不可用、超时或目标地址非法时返回 `isError: true` 及原因与结构化 `error_type`。
+
+**Agent 使用建议**：先用 `pool_status` 看健康代理数与当前策略；请求外部 URL 时把 `timeout` 设为 15~25s，优先用 `strategy: "weighted"`；若频繁超时，检查机场订阅是否已启用、免费代理占比是否过高，并降低 `GATEWAY_CHAIN_MAX`（3 级链会显著放大延迟）；收到 `error_type="timeout"` 后再适度增大 `timeout` 重试一次，避免无限重试。
 
 ### WAF 指纹规则
 

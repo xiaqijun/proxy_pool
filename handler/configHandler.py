@@ -180,6 +180,24 @@ class ConfigHandler(withMetaclass(Singleton)):
         return bool(os.getenv("PROXY_REGION", setting.PROXY_REGION))
 
     @LazyProperty
+    def regionApiUrl(self):
+        return os.getenv("REGION_API_URL", setting.REGION_API_URL)
+
+    @LazyProperty
+    def regionLookupTimeout(self):
+        try:
+            return max(float(os.getenv("REGION_LOOKUP_TIMEOUT", setting.REGION_LOOKUP_TIMEOUT)), 0.2)
+        except (TypeError, ValueError):
+            return float(setting.REGION_LOOKUP_TIMEOUT)
+
+    @LazyProperty
+    def regionLookupCooldown(self):
+        try:
+            return max(float(os.getenv("REGION_LOOKUP_COOLDOWN", setting.REGION_LOOKUP_COOLDOWN)), 0.0)
+        except (TypeError, ValueError):
+            return float(setting.REGION_LOOKUP_COOLDOWN)
+
+    @LazyProperty
     def timezone(self):
         return os.getenv("TIMEZONE", setting.TIMEZONE)
 

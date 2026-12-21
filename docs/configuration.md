@@ -437,6 +437,26 @@ PROXY_FETCHER_EXCLUDE = [
 
 - 默认值：`True`
 
+地区解析由 `helper/region.py` 的 `RegionResolver` 完成：仅查询公网 IP（内网/回环地址跳过），成功结果按 IP 缓存 6 小时，失败返回空字符串（不写入 `"error"`），连续失败 3 次自动熔断冷却；失败日志只在外网查询熔断时输出一次告警，不会为每个代理刷超时错误。
+
+### `REGION_API_URL`
+
+地区解析 API 模板，`{ip}` 为占位符。默认 `ipwho.is`（HTTPS，读取 `countryCode`，兼容 `country_code` / `countryCode` 字段）；旧默认 `https://api.ip.sb/geoip/{ip}` 在部分网络下响应接近/超过 2 秒，会批量超时，已弃用。示例：`http://ip-api.com/json/{ip}?fields=status,countryCode`。
+
+- 默认值：`"https://ipwho.is/{ip}"`
+
+### `REGION_LOOKUP_TIMEOUT`
+
+单次地区解析请求超时时间（秒）。
+
+- 默认值：`3`
+
+### `REGION_LOOKUP_COOLDOWN`
+
+连续 3 次地区解析失败后暂停外网查询的冷却时间（秒）；冷却期间直接跳过地区查询，不阻塞代理校验、不刷超时日志。
+
+- 默认值：`300`
+
 ## 调度配置
 
 ### `TIMEZONE`

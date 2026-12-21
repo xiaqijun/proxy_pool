@@ -231,6 +231,14 @@ WAF_CUSTOM_STATUS="418,403"
 
 当连接上游代理失败时，网关会自动选择下一个代理重试，最多 `GATEWAY_RETRY` 次。WAF 命中后的重试也受该次数限制。已经发送过请求体后不会重试，避免重复提交数据。
 
+## 单次请求总时限（防止长时间挂起）
+
+客户端可在代理请求中附带内部请求头 `X-ProxyPool-Timeout: <秒>`（范围 0.2~300）为该次请求设置总时限；它**仅由网关读取**，转发前被移除，不会泄露给上游代理或目标站。MCP `fetch_url` 会自动附带该头（值为 `timeout - 0.5s`）。
+
+- **分摊单次尝试超时**：带总时限时，等待上游响应头/握手的单次超时 = `min(GATEWAY_HEADER_TIMEOUT, 总时限 × 0.9 / GATEWAY_RETRY)`，且不超过剩余总时间；连接超时（`GATEWAY_CONNECT_TIMEOUT`）也不超过剩余时间。因此一个沉默的死代理不会吃掉全部预算，仍能给后续重试机会。
+- **超时响应**：到达总时限且尚未向客户端写出响应时，网关返回 `504 Gateway Timeout`，并带响应头 `X-ProxyPool-Error: gateway-timeout`，同时记入网关指标（`status=504`、`success=false`）。若已开始返回响应（例如 CONNECT 隧道已建立），网关会直接关闭连接。
+- **普通客户端**：不加该请求头时保持原有行为，仅受 `GATEWAY_CONNECT_TIMEOUT` / `GATEWAY_HEADER_TIMEOUT` 与重试次数控制。
+
 ## 限制
 
 - 上游支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理，客户端始终把网关当作 HTTP 代理使用。

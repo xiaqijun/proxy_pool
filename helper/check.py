@@ -79,12 +79,12 @@ class DoValidator(object):
 
     @classmethod
     def regionGetter(cls, proxy):
+        """通过 RegionResolver 解析出口 IP 国家码；失败/熔断/内网 IP 返回空字符串"""
         try:
-            url = 'https://api.ip.sb/geoip/%s' % proxy.proxy.split(':')[0]
-            r = WebRequest().get(url=url, retry_time=1, timeout=2).json
-            return r.get('country_code')
-        except:
-            return 'error'
+            from helper.region import getRegionResolver
+            return getRegionResolver().resolve(str(getattr(proxy, "proxy", proxy)).split(':')[0])
+        except Exception:
+            return ""
 
 
 class _ThreadChecker(Thread):

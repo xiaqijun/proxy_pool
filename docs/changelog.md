@@ -83,6 +83,12 @@
     - 新增工作台接口：`GET/POST /dashboard/api/waf/rules`、`DELETE /dashboard/api/waf/rules/<name>`、`POST /dashboard/api/waf/rules/reset`；`/dashboard/api/overview` 的 `config.waf.fingerprints` 返回指纹数量
     - MCP 新增 `waf_rules_list`、`waf_rule_save`、`waf_rule_delete` 三个工具（共 15 个；支持部分字段修改与内置规则恢复默认）
     - 新增 `tests/unit/test_waf_rules.py`、`tests/unit/test_gateway_waf_runtime.py` 及 MonitorStore/Monitor API/MCP 测试（总计 747 用例通过）；重新构建前端静态资源并更新文档
+22. **治理请求超时（地区解析熔断 + 网关单请求总时限）**; (2026-12-21)
+    - 根因：① 调度器对每个公网代理查询 `https://api.ip.sb/geoip/{ip}`，2 秒超时且响应偏慢，实测占全部超时日志 746/747 条（约 99.9%），拖慢校验并刷屏；② MCP `fetch_url` 走网关时，30s `GATEWAY_HEADER_TIMEOUT` × `GATEWAY_RETRY=3` 的沉默死代理可阻塞 90s，超过调用方 30s 时限；③ 多级链/免费代理进一步放大延迟
+    - 新增 `helper/region.py` `RegionResolver`：默认改用 `https://ipwho.is/{ip}`（3s 超时），仅查公网 IP、成功按 IP 缓存 6 小时、连续失败 3 次熔断 `REGION_LOOKUP_COOLDOWN` 秒、失败返回空字符串；新增配置 `REGION_API_URL` / `REGION_LOOKUP_TIMEOUT` / `REGION_LOOKUP_COOLDOWN`；`DoValidator.regionGetter` 改用解析器
+    - 网关新增单请求总时限：内部请求头 `X-ProxyPool-Timeout`（转发前移除），读取响应头/上游握手的单次超时按总预算与重试次数分摊（`min(GATEWAY_HEADER_TIMEOUT, 总时限×0.9/重试次数)`），总超时返回 `504 Gateway Timeout` + `X-ProxyPool-Error: gateway-timeout` 并记录指标；已开始响应则直接关闭连接
+    - MCP `fetch_url`：`timeout` 作为整次调用总时限（自动附带 `X-ProxyPool-Timeout: timeout-0.5s`），`strategy` 经网关时通过 `Proxy-Authorization` 临时切换（如 `weighted`）；超时/上游失败返回结构化 `error_type`（`timeout` / `no_proxy` / `upstream_error` 等）与 `retryable`
+    - 新增 `tests/unit/test_region.py`、`test_gateway_deadline.py`，扩充网关转发、MCP、配置测试（总计 768 用例通过）；更新 README、MCP/网关/配置文档与 `.env.example`
 
 ## 2.6.0 (2026-10-26)
 

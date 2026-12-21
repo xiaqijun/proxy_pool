@@ -17,6 +17,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from helper.proxy import Proxy
 from mcpServer.core import (
@@ -560,6 +561,83 @@ class TestMcpFetchUrl:
         proxies = mock_request.call_args.kwargs["proxies"]
         assert proxies["http"] == "http://user:p%40ss@127.0.0.1:5011"
         assert proxies["https"] == proxies["http"]
+        headers = mock_request.call_args.kwargs["headers"]
+        assert headers["X-ProxyPool-Timeout"] == "29.50"
+
+    def test_fetch_url_gateway_504_becomes_timeout_tool_error(self, server, handler):
+        fake = FakeResponse(
+            body=b"Gateway Timeout", status_code=504,
+            headers={"Content-Type": "text/plain", "X-ProxyPool-Error": "gateway-timeout"},
+        )
+        with patch("mcpServer.core.socket.create_connection", return_value=FakeSocket()), \
+             patch("mcpServer.core.requests.request", return_value=fake) as mock_request:
+            error = _error_payload(_call(server, "fetch_url", {
+                "url": "http://example.com/", "timeout": 5,
+            }))
+        assert "请求超时" in error["error"]
+        assert "timeout=5.0s" in error["error"]
+        assert error["error_type"] == "timeout"
+        assert error["retryable"] is True
+        assert fake.closed is True
+        headers = mock_request.call_args.kwargs["headers"]
+        assert headers["X-ProxyPool-Timeout"] == "4.50"
+        assert mock_request.call_args.kwargs["timeout"] == 5.0
+
+    def test_fetch_url_gateway_strategy_override(self, server, handler):
+        fake = FakeResponse()
+        with patch("mcpServer.core.socket.create_connection", return_value=FakeSocket()), \
+             patch("mcpServer.core.requests.request", return_value=fake) as mock_request:
+            payload = _payload(_call(server, "fetch_url", {
+                "url": "http://example.com/", "strategy": "weighted", "timeout": 8,
+            }))
+        assert payload["via"] == "gateway"
+        proxies = mock_request.call_args.kwargs["proxies"]
+        # 无网关认证时也可通过 Proxy-Authorization 用户名临时指定策略
+        assert proxies["http"] == "http://weighted:x@127.0.0.1:5011"
+        assert proxies["https"] == proxies["http"]
+        assert mock_request.call_args.kwargs["headers"]["X-ProxyPool-Timeout"] == "7.50"
+
+    def test_fetch_url_gateway_strategy_override_keeps_auth_password(self, server, handler, monkeypatch):
+        monkeypatch.setenv("GATEWAY_AUTH", "user:p@ss")
+        fake = FakeResponse()
+        with patch("mcpServer.core.socket.create_connection", return_value=FakeSocket()), \
+             patch("mcpServer.core.requests.request", return_value=fake) as mock_request:
+            _payload(_call(server, "fetch_url", {
+                "url": "https://example.com/", "strategy": "round_robin", "timeout": 5,
+            }))
+        proxies = mock_request.call_args.kwargs["proxies"]
+        assert proxies["https"] == "http://round_robin:p%40ss@127.0.0.1:5011"
+
+    def test_fetch_url_unknown_strategy_is_tool_error(self, server, handler):
+        error = _error_payload(_call(server, "fetch_url", {
+            "url": "http://example.com/", "strategy": "magic",
+        }))
+        assert "未知策略" in error["error"]
+
+    def test_fetch_url_timeout_exception_has_clear_message(self, server, handler):
+        with patch("mcpServer.core.socket.create_connection", return_value=FakeSocket()), \
+             patch("mcpServer.core.requests.request",
+                   side_effect=requests.exceptions.ReadTimeout("Read timed out")):
+            error = _error_payload(_call(server, "fetch_url", {
+                "url": "http://example.com/", "timeout": 5,
+            }))
+        assert "请求超时" in error["error"]
+        assert "timeout=5.0s" in error["error"]
+        assert "via=gateway" in error["error"]
+        assert error["error_type"] == "timeout"
+        assert error["retryable"] is True
+
+    def test_fetch_url_strips_user_supplied_internal_timeout_header(self, server, handler):
+        fake = FakeResponse()
+        with patch("mcpServer.core.socket.create_connection", side_effect=OSError("no gateway")), \
+             patch("mcpServer.core.requests.request", return_value=fake) as mock_request:
+            _payload(_call(server, "fetch_url", {
+                "url": "http://example.com/",
+                "headers": {"X-ProxyPool-Timeout": "999", "X-Test": "yes"},
+            }))
+        headers = mock_request.call_args.kwargs["headers"]
+        assert "X-ProxyPool-Timeout" not in headers
+        assert headers == {"X-Test": "yes"}
 
     def test_fetch_url_validation_errors(self, server):
         assert "http" in _error_payload(_call(server, "fetch_url", {"url": "ftp://x"}))["error"]
@@ -573,6 +651,8 @@ class TestMcpFetchUrl:
         with patch("mcpServer.core.socket.create_connection", side_effect=OSError("no gateway")):
             error = _error_payload(_call(server, "fetch_url", {"url": "http://example.com"}))
         assert "代理池" in error["error"]
+        assert error["error_type"] == "no_proxy"
+        assert error["retryable"] is True
 
 
 class TestMcpHelpersAndStdio:

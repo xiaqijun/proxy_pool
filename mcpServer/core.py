@@ -62,7 +62,12 @@ SERVER_INSTRUCTIONS = (
 
 
 class ToolError(ValueError):
-    """工具执行错误（作为 isError=true 的工具结果返回给客户端）"""
+    """工具执行错误（作为 isError=true 的工具结果返回，含 error_type / retryable 供 Agent 决策）"""
+
+    def __init__(self, message, code="invalid_argument", retryable=False):
+        super(ToolError, self).__init__(message)
+        self.code = str(code or "invalid_argument")
+        self.retryable = bool(retryable)
 
 
 class RpcError(Exception):
@@ -485,7 +490,7 @@ class McpServer(object):
             {
                 "name": "fetch_url",
                 "title": "通过代理池请求 URL",
-                "description": "通过稳定代理网关（优先，可用时享受重试、WAF 检测与多级代理链）或池内代理直接向目标 URL 发起 HTTP 请求；返回状态码、响应头、响应体（默认最多 64KB，超出会标记 truncated）与耗时。适合需要实际测试代理连通性或获取网页内容的场景。",
+                "description": "通过稳定代理网关（优先，可用时享受重试、WAF 检测与多级代理链）或池内代理直接向目标 URL 发起 HTTP 请求；返回状态码、响应头、响应体（默认最多 64KB，超出会标记 truncated）与耗时。timeout 为整次请求总时限：网关会在时限前收尾（必要时返回 504），超时/失败会以 isError=true 与明确原因返回，不会无限阻塞。适合实际测试代理连通性或获取网页内容。",
                 "inputSchema": _schema({
                     "url": {"type": "string", "description": "目标地址，必须是 http:// 或 https://"},
                     "method": {
@@ -499,12 +504,19 @@ class McpServer(object):
                         "description": "可选请求头",
                     },
                     "body": {"type": "string", "description": "可选请求体（适合 POST/PUT）"},
-                    "timeout": {"type": "number", "minimum": 1, "maximum": 120, "description": "超时秒数，默认 30"},
+                    "timeout": {
+                        "type": "number", "minimum": 1, "maximum": 120,
+                        "description": "整次请求总时限（秒），默认 30；覆盖网关的重试次数与所有上游尝试",
+                    },
                     "max_bytes": {
                         "type": "integer", "minimum": 256, "maximum": 1048576,
                         "description": "响应体最大读取字节数，默认 65536",
                     },
-                    "strategy": strategyProp,
+                    "strategy": {
+                        "type": "string",
+                        "enum": list(SUPPORTED_STRATEGIES),
+                        "description": "本次请求的代理选择策略；经网关时以 Proxy-Authorization 临时切换（如 weighted 优先成功率高的代理），直连时用于选择池内代理；省略则使用当前生效策略",
+                    },
                 }, ["url"]),
                 "annotations": networkWrite,
             },
@@ -604,12 +616,21 @@ class McpServer(object):
         try:
             payload = handler(arguments)
         except ToolError as error:
-            return self._toolResult({"error": str(error), "tool": name}, is_error=True)
+            return self._toolResult({
+                "error": str(error),
+                "error_type": error.code,
+                "retryable": error.retryable,
+                "tool": name,
+            }, is_error=True)
         except UnknownStrategyError as error:
-            return self._toolResult({"error": str(error), "tool": name}, is_error=True)
+            return self._toolResult({
+                "error": str(error), "error_type": "invalid_argument",
+                "retryable": False, "tool": name,
+            }, is_error=True)
         except Exception as error:
             log.warning("MCP tool %s failed: %s" % (name, error), exc_info=True)
-            return self._toolResult({"error": "工具执行失败: %s" % error, "tool": name},
+            return self._toolResult({"error": "工具执行失败: %s" % error, "tool": name,
+                                     "error_type": "internal_error", "retryable": False},
                                     is_error=True)
         return self._toolResult(payload, is_error=False)
 
@@ -942,6 +963,14 @@ class McpServer(object):
             raise ToolError("body 必须是字符串")
         timeout = self._numArg(arguments, "timeout", float(conf.mcpFetchTimeout), 1, 120)
         max_bytes = self._intArg(arguments, "max_bytes", int(conf.mcpFetchMaxBytes), 256, 1048576)
+        requested_strategy = arguments.get("strategy")
+        strategy_override = None
+        if requested_strategy not in (None, ""):
+            try:
+                strategy_override = normalizeStrategy(requested_strategy)
+            except UnknownStrategyError:
+                raise ToolError("未知策略: %s，可选: %s" % (
+                    requested_strategy, ", ".join(SUPPORTED_STRATEGIES)))
 
         https_needed = parsed.scheme == "https"
         gw_host = str(conf.gatewayHost or "").strip()
@@ -965,15 +994,20 @@ class McpServer(object):
             if auth:
                 if ":" in auth:
                     user, password = auth.split(":", 1)
-                    credential = "%s:%s@" % (quote(user, safe=""), quote(password, safe=""))
+                    gateway_user = strategy_override or user
+                    credential = "%s:%s@" % (quote(gateway_user, safe=""), quote(password, safe=""))
                 else:
-                    credential = "%s@" % quote(auth, safe="")
+                    gateway_user = strategy_override or auth
+                    credential = "%s:@" % quote(gateway_user, safe="")
+            elif strategy_override:
+                # 无网关认证时也可用 Proxy-Authorization 用户名临时指定策略（密码任意）
+                credential = "%s:x@" % quote(strategy_override, safe="")
             gateway_url = "http://%s%s:%d" % (credential, gw_host, gw_port)
             proxies = {"http": gateway_url, "https": gateway_url}
             proxy_label = "gateway %s:%d" % (gw_host, gw_port)
         else:
             via = "direct"
-            strategy = self._resolveStrategy(arguments.get("strategy"))
+            strategy = strategy_override or self._resolveStrategy()
             key = "mcp:fetch:%s" % ("https" if https_needed else "http")
             handler = self._getHandler()
             proxy = handler.get(https_needed, strategy=strategy, key=key)
@@ -981,24 +1015,40 @@ class McpServer(object):
                 # 优先支持 HTTPS 的代理没有候选时，放宽限制再选一次
                 proxy = handler.get(False, strategy=strategy, key=key)
             if not proxy:
-                raise ToolError("网关未运行且代理池中没有可用代理，无法发起请求")
+                raise ToolError("网关未运行且代理池中没有可用代理，无法发起请求",
+                                code="no_proxy", retryable=True)
             proxy_url = proxy.proxy_url
             proxies = {"http": proxy_url, "https": proxy_url}
             proxy_label = proxy.proxy
 
         started = time.time()
         response = None
+        request_headers = {
+            key: value for key, value in clean_headers.items()
+            if key.lower() != "x-proxypool-timeout"
+        }
+        if use_gateway:
+            # 让网关在客户端超时前收尾（总时限覆盖重试与多级链，避免调用方无限等待）
+            request_headers["X-ProxyPool-Timeout"] = "%.2f" % max(timeout - 0.5, 0.3)
         try:
             response = requests.request(
                 method,
                 url,
-                headers=clean_headers,
+                headers=request_headers,
                 data=body.encode("utf-8") if body is not None else None,
                 proxies=proxies,
                 timeout=timeout,
                 stream=True,
                 allow_redirects=(method != "HEAD"),
             )
+            if (response.status_code == 504
+                    and str(response.headers.get("X-ProxyPool-Error", "")).lower()
+                    == "gateway-timeout"):
+                raise ToolError(
+                    "请求超时（timeout=%.1fs）：网关在时限内未能通过代理池完成请求；"
+                    "可提高 timeout、降低 GATEWAY_CHAIN_MAX，或先增加更稳定的代理源" % timeout,
+                    code="timeout", retryable=True,
+                )
             chunks = []
             total = 0
             truncated = False
@@ -1041,8 +1091,24 @@ class McpServer(object):
             if response.headers.get("X-ProxyPool-WAF"):
                 result["waf"] = response.headers.get("X-ProxyPool-WAF")
             return result
+        except requests.exceptions.Timeout as error:
+            raise ToolError(
+                "请求超时（timeout=%.1fs，via=%s）：%s；可提高 timeout、"
+                "降低或关闭多级代理链 GATEWAY_CHAIN_MAX，或换用更稳定的代理源" % (
+                    timeout, via, str(error)[:300]),
+                code="timeout", retryable=True,
+            )
         except requests.exceptions.RequestException as error:
-            raise ToolError("请求失败（via=%s）: %s" % (via, str(error)[:400]))
+            elapsed = time.time() - started
+            if via == "gateway" and elapsed >= timeout * 0.85:
+                raise ToolError(
+                    "请求超时（timeout=%.1fs，via=%s，elapsed=%.1fs）：网关未在时限内返回；"
+                    "可提高 timeout 或检查代理池质量。原始错误: %s" % (
+                        timeout, via, elapsed, str(error)[:250]),
+                    code="timeout", retryable=True,
+                )
+            raise ToolError("请求失败（via=%s）: %s" % (via, str(error)[:400]),
+                            code="upstream_error", retryable=True)
         finally:
             if response is not None:
                 try:

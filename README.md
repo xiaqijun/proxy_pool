@@ -5,7 +5,7 @@
   <p>
     <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
     <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
-    <img src="https://img.shields.io/badge/tests-747%20passed-brightgreen.svg" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-768%20passed-brightgreen.svg" alt="Tests" />
   </p>
 </div>
 
@@ -390,7 +390,7 @@ pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
 pytest                             # 全部测试
 ```
 
-当前测试规模：**747 个用例通过**（单元 + API）。
+当前测试规模：**768 个用例通过**（单元 + API）。
 
 ## 常见问题
 
@@ -403,6 +403,11 @@ pytest                             # 全部测试
 **网关多级代理变慢/失败？** 降低 `GATEWAY_CHAIN_MAX`、关闭 `GATEWAY_CHAIN_RANDOM`，或调大 `GATEWAY_RETRY` / `GATEWAY_CONNECT_TIMEOUT`；也可通过 `GATEWAY_CHAIN_HOP_SOURCES` 让某几级固定使用更稳定的机场节点。
 
 **为什么没有纯 HTTP 代理源？** 纯 HTTP 免费代理质量与匿名性较差，已移除；当前保留 HTTPS / SOCKS5 源。
+
+**请求经常超时怎么办？** 先检查是否只用了免费代理（默认运行时配置中机场节点是关闭的：在工作台「策略与配置」勾选启用并保存订阅；免费代理可用率低且延迟高）。软件侧已做两项治理：
+
+- **地区解析超时刷屏**：默认地区 API 从 `https://api.ip.sb/geoip/{ip}` 换成可达更快的 `https://ipwho.is/{ip}`；仅查公网 IP，成功结果缓存 6 小时，连续失败 3 次自动熔断 `REGION_LOOKUP_COOLDOWN` 秒（默认 300），失败返回空字符串而非 `"error"`；需要其它服务可设置 `REGION_API_URL`。
+- **AI/网关请求超时**：MCP `fetch_url` 的 `timeout` 是整次调用的总时限；网关会把时限按重试次数分摊（避免一个死代理耗尽 30s×3），并在客户端超时前返回 `504 Gateway Timeout`（`X-ProxyPool-Error: gateway-timeout`）。MCP 会把超时映射为 `isError=true`、`error_type="timeout"`、`retryable=true` 的结构化错误；可增大 `timeout`、指定 `strategy="weighted"` 优先成功率高的代理，或降低/关闭 `GATEWAY_CHAIN_MAX` 多级链。普通网关客户端也可手动发送请求头 `X-ProxyPool-Timeout: <秒>` 启用同样保护。
 
 ## 文档
 

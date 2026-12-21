@@ -46,7 +46,8 @@ def clean_env():
                 "AIRPORT_MAX_NODES", "AIRPORT_REFRESH_HOURS",
                 "AIRPORT_START_TIMEOUT", "AIRPORT_LOG_PATH",
                 "MCP_ENABLED", "MCP_AUTH_TOKEN", "MCP_FETCH_TIMEOUT",
-                "MCP_FETCH_MAX_BYTES"]
+                "MCP_FETCH_MAX_BYTES", "REGION_API_URL",
+                "REGION_LOOKUP_TIMEOUT", "REGION_LOOKUP_COOLDOWN"]
     saved = {k: os.environ.get(k) for k in env_keys}
     for k in env_keys:
         os.environ.pop(k, None)
@@ -418,3 +419,30 @@ class TestMcpConfig:
         conf = ConfigHandler()
         assert conf.mcpFetchTimeout == 30.0
         assert conf.mcpFetchMaxBytes == 65536
+
+
+class TestRegionConfig:
+
+    def test_defaults(self):
+        conf = ConfigHandler()
+        assert conf.proxyRegion is True
+        assert conf.regionApiUrl == "https://ipwho.is/{ip}"
+        assert conf.regionLookupTimeout == 3.0
+        assert conf.regionLookupCooldown == 300.0
+
+    def test_env_override(self):
+        os.environ["REGION_API_URL"] = "https://region.example/{ip}"
+        os.environ["REGION_LOOKUP_TIMEOUT"] = "1.5"
+        os.environ["REGION_LOOKUP_COOLDOWN"] = "60"
+        conf = ConfigHandler()
+        assert conf.regionApiUrl == "https://region.example/{ip}"
+        assert conf.regionLookupTimeout == 1.5
+        assert conf.regionLookupCooldown == 60.0
+
+    def test_invalid_numbers_fall_back(self):
+        os.environ["REGION_LOOKUP_TIMEOUT"] = "bad"
+        os.environ["REGION_LOOKUP_COOLDOWN"] = "bad"
+        conf = ConfigHandler()
+        assert conf.regionLookupTimeout == 3.0
+        assert conf.regionLookupCooldown == 300.0
+

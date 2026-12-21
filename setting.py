@@ -72,6 +72,17 @@ POOL_SIZE_MIN = 20
 # 是否启用代理地域属性
 PROXY_REGION = True
 
+# 地区解析 API 模板（{ip} 为代理出口 IP 占位符）。
+# 默认 ipwho.is（HTTPS，返回 countryCode）；也可改为 http://ip-api.com/json/{ip}?fields=status,countryCode
+# 注意：旧地址 https://api.ip.sb/geoip/{ip} 在本网络下响应偏慢，2 秒超时会批量失败
+REGION_API_URL = "https://ipwho.is/{ip}"
+
+# 单次地区解析超时（秒）
+REGION_LOOKUP_TIMEOUT = 3
+
+# 连续失败 3 次后暂停地区解析的冷却时间（秒）；期间直接跳过地区查询，不拖慢校验、不刷超时日志
+REGION_LOOKUP_COOLDOWN = 300
+
 # ############# proxy strategy config #################
 # 默认代理更换方式，可选：random / round_robin / weighted
 # random:       随机选择

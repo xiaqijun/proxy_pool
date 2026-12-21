@@ -144,27 +144,21 @@ class TestDoValidator:
 class TestRegionGetter:
     """DoValidator.regionGetter 测试"""
 
-    @patch("helper.check.WebRequest")
-    def test_success_returns_country_code(self, mock_wr_cls):
+    def test_success_returns_country_code(self):
         """正常返回 -> country_code"""
-        mock_wr = MagicMock()
-        mock_wr.get.return_value.json = {"country_code": "CN"}
-        mock_wr_cls.return_value = mock_wr
+        from helper.region import RegionResolver
+        with patch.object(RegionResolver, "_lookup", return_value="CN"):
+            proxy = Proxy("1.2.3.4:8080")
+            result = DoValidator.regionGetter(proxy)
+            assert result == "CN"
 
-        proxy = Proxy("1.2.3.4:8080")
-        result = DoValidator.regionGetter(proxy)
-        assert result == "CN"
-
-    @patch("helper.check.WebRequest")
-    def test_exception_returns_error(self, mock_wr_cls):
-        """异常 -> 'error'"""
-        mock_wr = MagicMock()
-        mock_wr.get.side_effect = Exception("timeout")
-        mock_wr_cls.return_value = mock_wr
-
-        proxy = Proxy("1.2.3.4:8080")
-        result = DoValidator.regionGetter(proxy)
-        assert result == "error"
+    def test_exception_returns_empty(self):
+        """异常 -> 空字符串（不再写入 'error'，也不抛出）"""
+        from helper.region import RegionResolver
+        with patch.object(RegionResolver, "_lookup", side_effect=Exception("timeout")):
+            proxy = Proxy("1.2.3.4:8080")
+            result = DoValidator.regionGetter(proxy)
+            assert result == ""
 
 
 def _make_checker(work_type, proxy_handler, conf=None):

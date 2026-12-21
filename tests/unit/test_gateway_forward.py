@@ -433,6 +433,90 @@ async def _test_auth_required():
         await server.wait_closed()
 
 
+class HangingUpstream(object):
+    """接受请求后一直不响应，用于验证请求总时限"""
+
+    def __init__(self):
+        self.server = None
+        self.port = None
+        self.received = []
+        self._tasks = set()
+
+    async def start(self):
+        self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def handle(self, reader, writer):
+        task = asyncio.current_task()
+        self._tasks.add(task)
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            self.received.append(head)
+            await asyncio.sleep(30)
+        except Exception:
+            pass
+        finally:
+            self._tasks.discard(task)
+            writer.close()
+
+    async def close(self):
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+
+
+async def _test_internal_timeout_header_stripped():
+    upstream = await FakeUpstreamProxy("http").start()
+    gateway, server, gateway_port = await _start_gateway(upstream.port)
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", gateway_port)
+        writer.write(
+            b"GET http://example.com/ HTTP/1.1\r\n"
+            b"Host: example.com\r\nX-ProxyPool-Timeout: 5\r\n\r\n"
+        )
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), timeout=3)
+        assert b"200 OK" in response
+        assert upstream.received
+        assert b"x-proxypool-timeout" not in upstream.received[0].lower()
+        writer.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+        await upstream.close()
+
+
+async def _test_request_budget_timeout_returns_504():
+    upstream = await HangingUpstream().start()
+    gateway, server, gateway_port = await _start_gateway(upstream.port)
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", gateway_port)
+        started = asyncio.get_event_loop().time()
+        writer.write(
+            b"GET http://example.com/ HTTP/1.1\r\n"
+            b"Host: example.com\r\nX-ProxyPool-Timeout: 1\r\n\r\n"
+        )
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), timeout=4)
+        elapsed = asyncio.get_event_loop().time() - started
+        assert response.startswith(b"HTTP/1.1 504 Gateway Timeout"), response[:240]
+        assert b"X-ProxyPool-Error: gateway-timeout" in response
+        assert b"Gateway Timeout" in response
+        assert elapsed < 2.5
+        assert upstream.received
+        assert b"x-proxypool-timeout" not in upstream.received[0].lower()
+        writer.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+        await upstream.close()
+
+
 def test_http_forward():
     asyncio.run(_test_http_forward())
 
@@ -479,3 +563,11 @@ def test_gateway_metrics_store():
 
 def test_auth_required():
     asyncio.run(_test_auth_required())
+
+
+def test_internal_timeout_header_stripped():
+    asyncio.run(_test_internal_timeout_header_stripped())
+
+
+def test_request_budget_timeout_returns_504():
+    asyncio.run(_test_request_budget_timeout_returns_504())

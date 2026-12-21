@@ -45,6 +45,8 @@ tests/
 │   ├── test_monitor_store.py # 监控 SQLite 快照/网关指标/代理链统计/WAF/策略
 │   ├── test_waf_rules.py    # WAF 指纹模型、校验、运行时覆盖与检测
 │   ├── test_gateway_waf_runtime.py # 网关 WAF 指纹热加载
+│   ├── test_gateway_deadline.py # 网关单请求总时限与自适应超时
+│   ├── test_region.py       # 地区解析缓存/熔断/私有 IP 跳过
 │   ├── test_mcp_server.py   # MCP 协议分发、工具/资源/提示、fetch_url、stdio
 │   ├── test_fetcher_sources.py # 各 HTTPS/SOCKS5 代理源 fetch 逻辑
 │   └── test_fetch.py        # 采集入口（机场节点同步 + 插件源归一化/发现）
@@ -80,6 +82,7 @@ tests/
 - **数据库层** (`db/`)：抽象 `dbClient` 接口，包含 Redis (`redisClient.py`) 和 SSDB (`ssdbClient.py`) 两种实现。通过 `setting.py` 中的 `DB_CONN` 配置连接（格式：`redis://:pwd@ip:port/db` 或 `ssdb://:pwd@ip:port`）。
 - **调度器** (`helper/scheduler.py`)：基于 APScheduler 的定时任务，驱动机场节点同步并触发验证。时区通过 `setting.py` 中的 `TIMEZONE` 配置。
 - **验证器** (`helper/validator.py`)：使用 `HTTP_URL` (http://www.baidu.com) 和 `HTTPS_URL` (https://www.qq.com) 测试代理，超时时间由 `VERIFY_TIMEOUT` 指定（默认 10 秒）。支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理（SOCKS 依赖 PySocks，`requirements.txt` 已包含）。超过 `MAX_FAIL_COUNT` 的代理会被移除。当代理池数量低于 `POOL_SIZE_MIN`（默认 20）时触发重新爬取。
+- **地区解析** (`helper/region.py`)：`RegionResolver`（Singleton）在原始校验成功后为公网代理解析国家码。默认 API `REGION_API_URL=https://ipwho.is/{ip}`（`REGION_LOOKUP_TIMEOUT=3`）；跳过内网/回环/保留地址；成功结果按 IP 缓存 6 小时；连续 3 次失败熔断 `REGION_LOOKUP_COOLDOWN=300` 秒，期间直接返回空字符串且不刷超时日志。`DoValidator.regionGetter` 调用 `getRegionResolver().resolve(ip)`（旧实现调用 `api.ip.sb` 并 2 秒超时，曾产生大量 `Read timed out` 日志）。
 - **代理策略** (`helper/strategy.py`)：提供 `random`（随机）、`round_robin`（轮询）、`weighted`（按成功率加权）三种代理选择方式。`StrategyManager` 为单例；轮询游标保存在进程内，通过 key 隔离不同用途。
 - **API** (`api/proxyApi.py`)：Flask 接口，包含以下端点：
   - `/get`：按策略获取一个代理（`?type=https` 筛选 HTTPS；`?strategy=random|round_robin|weighted` 指定更换方式；`?protocol=http|https|socks4|socks5` 按代理协议筛选；`?source=airport` 按来源筛选机场节点；`?format=text` 返回纯文本）
@@ -90,10 +93,10 @@ tests/
   - `/strategies`：列出支持的更换方式
   - `/gateway`：查看网关配置
   - 服务运行在 `HOST:PORT`（默认 `0.0.0.0:5010`），配置来自 `setting.py`。
-- **代理网关** (`gateway/proxyGateway.py`)：基于 asyncio 的稳定代理入口，客户端把 `GATEWAY_HOST:GATEWAY_PORT`（默认 `0.0.0.0:5011`）当 HTTP 代理使用。上游支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理：普通请求转发绝对 URI，HTTPS 通过 CONNECT 隧道，SOCKS 上游先完成握手（SOCKS5 支持用户名密码认证）；每个请求按 `GATEWAY_STRATEGY` 选择上游代理，连接失败或 WAF 拦截时最多重试 `GATEWAY_RETRY` 次。开启 `GATEWAY_CHAIN_ENABLED` 后支持多级代理链（客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数 `GATEWAY_CHAIN_MAX`，可随机、可优先机场节点），按 `GATEWAY_STRIP_HEADERS` 剥离匿名化相关请求头。可选 `GATEWAY_AUTH` Basic 认证，并允许用 `策略名:password` 作为认证信息临时切换策略。
+- **代理网关** (`gateway/proxyGateway.py`)：基于 asyncio 的稳定代理入口，客户端把 `GATEWAY_HOST:GATEWAY_PORT`（默认 `0.0.0.0:5011`）当 HTTP 代理使用。上游支持 HTTP/HTTPS/SOCKS4/SOCKS5 代理：普通请求转发绝对 URI，HTTPS 通过 CONNECT 隧道，SOCKS 上游先完成握手（SOCKS5 支持用户名密码认证）；每个请求按 `GATEWAY_STRATEGY` 选择上游代理，连接失败或 WAF 拦截时最多重试 `GATEWAY_RETRY` 次。开启 `GATEWAY_CHAIN_ENABLED` 后支持多级代理链（客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数 `GATEWAY_CHAIN_MAX`，可随机、可优先机场节点），按 `GATEWAY_STRIP_HEADERS` 剥离匿名化相关请求头。可选 `GATEWAY_AUTH` Basic 认证，并允许用 `策略名:password` 作为认证信息临时切换策略。**单请求总时限**：内部请求头 `X-ProxyPool-Timeout`（秒，0.2~300，转发前移除）经 ContextVar（`_REQUEST_DEADLINE/_REQUEST_BUDGET/_REQUEST_STATE`）约束本次连接；`_headerTimeout()` 按总预算/重试次数分摊单次握手超时（至少 2s、不超过剩余时间），`_connectTimeout()` 不超过剩余时间；到时限且未开始响应时返回 `504 Gateway Timeout` + `X-ProxyPool-Error: gateway-timeout` 并 `recordGateway` 失败指标，已开始响应（如 CONNECT 已建立）则关闭连接。MCP `fetch_url` 自动附带该头（`max(timeout-0.5s, 0.3s)`）。
 - **WAF 检测** (`helper/waf.py`)：对普通 HTTP 响应做指纹评分检测，内置 15 条指纹（Cloudflare、Akamai、AWS WAF、Imperva、Sucuri、F5、ModSecurity、Barracuda、FortiWeb、阿里云、腾讯云、百度云加速、安全狗、知道创宇、generic），并支持自定义响应头/关键词/状态码。`WafRule` 支持 `title`/`enabled`/`threshold`；运行时覆盖结构 `{"builtin": {name: rule}, "custom": [rule]}` 通过 `normalizeWafRule` / `effectiveWafRuleEntries` / `buildWafRules` 校验与生效，规则命中分值为信号累加（默认每个信号 2 分、1~20），达到规则阈值（未设则用全局 `WAF_SCORE_THRESHOLD`）即命中，状态码仅加分不单独触发。命中后网关自动切换代理；所有代理都被拦截时返回最后一次 WAF 响应并附加 `X-ProxyPool-WAF` 头。HTTPS CONNECT 隧道不可检测。
 - **监控工作台** (`monitor/`)：`monitorStore.py` 使用 SQLite 存储代理池快照、网关指标（含按上游/链路聚合的 `gateway_upstreams`）、WAF 事件、运行时策略、运行时配置覆盖（`runtime_config_override`）与 WAF 指纹覆盖（`waf_rules_override`）；`monitorApi.py` 提供 `/dashboard/` 页面和 `/dashboard/api/*` 登录保护接口（含 `/api/chains` 代理链统计、`POST /api/config` 与 `/api/config/reset` 在线配置、`/api/waf/rules` 及其 `<name>`/`reset` 的 WAF 指纹增改删接口）。`dashboard/` 是 React + Vite 前端（`ConfigPanel` 可编辑机场订阅与多级代理链配置；`WafRulesPanel` 可新增/修改/停用/恢复 WAF 指纹），构建到 `monitor/static/`。支持概览/趋势、代理列表筛选分页删除、网关/WAF 与代理链统计、在线配置、WAF 指纹管理与策略切换、SSE 实时推送。调度器每分钟记录代理池快照。`ConfigHandler` 的 `airportEnabled/airportSubscriptionUrl/airportMaxNodes/gatewayChain*` 属性动态读取运行时覆盖，优先级高于 setting/环境变量。网关在请求入口调用 `_applyRuntimeWafConfig`，在规则覆盖变化时约 2 秒内热加载 WAF 指纹，无需重启。
-- **MCP 服务** (`mcpServer/`)：零新增依赖的 MCP 服务端。`core.py` 实现 JSON-RPC 2.0 分发（`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list/read`、`prompts/list/get` 等）与 15 个工具：`pool_status`/`pool_count`/`pool_list`/`proxy_get`/`proxy_delete`/`strategy_get`/`strategy_set`/`config_get`/`config_update`/`config_reset`/`chain_stats`/`fetch_url`/`waf_rules_list`/`waf_rule_save`/`waf_rule_delete`；支持协议版本 `2025-06-18`/`2025-03-26`/`2024-11-05`。`stdioTransport.py` 提供 stdio（stdout 只输出 JSON-RPC，日志走 stderr/LogHandler）；`httpTransport.py` 提供 Streamable HTTP `POST/GET/DELETE /mcp`（`Mcp-Session-Id` 会话、可选 `MCP_AUTH_TOKEN` Bearer 鉴权、Origin 仅允许 localhost、2MB 请求体上限），由 `api.proxyApi` 通过 `initMcpApp` 挂载，也可 `python proxyPool.py mcp --transport http` 独立启动（`/health`）。工具直接复用 `ProxyHandler`、`MonitorStore` 与 `monitorApi` 的 `_buildConfigOverrides/_configSummary/_wafRulesPayload/_saveWafRule/_deleteWafRule`，与工作台/API/网关共享运行时配置、WAF 指纹和策略；配置输出中订阅地址 query 脱敏。`fetch_url` 优先走网关（自动重试/WAF/多级链），网关不可用时回退直接代理，响应体受 `MCP_FETCH_MAX_BYTES` 限制。文档见 `docs/mcp.md`。
+- **MCP 服务** (`mcpServer/`)：零新增依赖的 MCP 服务端。`core.py` 实现 JSON-RPC 2.0 分发（`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list/read`、`prompts/list/get` 等）与 15 个工具：`pool_status`/`pool_count`/`pool_list`/`proxy_get`/`proxy_delete`/`strategy_get`/`strategy_set`/`config_get`/`config_update`/`config_reset`/`chain_stats`/`fetch_url`/`waf_rules_list`/`waf_rule_save`/`waf_rule_delete`；支持协议版本 `2025-06-18`/`2025-03-26`/`2024-11-05`。`stdioTransport.py` 提供 stdio（stdout 只输出 JSON-RPC，日志走 stderr/LogHandler）；`httpTransport.py` 提供 Streamable HTTP `POST/GET/DELETE /mcp`（`Mcp-Session-Id` 会话、可选 `MCP_AUTH_TOKEN` Bearer 鉴权、Origin 仅允许 localhost、2MB 请求体上限），由 `api.proxyApi` 通过 `initMcpApp` 挂载，也可 `python proxyPool.py mcp --transport http` 独立启动（`/health`）。工具直接复用 `ProxyHandler`、`MonitorStore` 与 `monitorApi` 的 `_buildConfigOverrides/_configSummary/_wafRulesPayload/_saveWafRule/_deleteWafRule`，与工作台/API/网关共享运行时配置、WAF 指纹和策略；配置输出中订阅地址 query 脱敏。`fetch_url` 优先走网关（自动重试/WAF/多级链），网关不可用时回退直接代理，响应体受 `MCP_FETCH_MAX_BYTES` 限制；`timeout` 为整次调用总时限，经网关时自动附带 `X-ProxyPool-Timeout`（`timeout-0.5s`），`strategy` 经网关通过 `Proxy-Authorization` 用户名临时切换；`ToolError` 支持 `code/retryable`，工具错误结构含 `error_type`（`timeout`/`no_proxy`/`upstream_error`/`invalid_argument`/`internal_error`）与 `retryable`。文档见 `docs/mcp.md`。
 - **命令行入口** (`proxyPool.py`)：基于 click 的命令行工具，包含 `schedule`、`server`、`gateway`、`all`、`fetcher`、`airport` 子命令。`fetcher` 列出启用的代理源及协议；`airport` 子命令用于安装 sing-box（`--install`）、校验机场节点（`--check`）和刷新订阅（`--sync`）。
 
 ### 扩展代理源
@@ -110,6 +113,7 @@ tests/
 - `MAX_FAIL_COUNT`：代理被移除前允许的最大失败次数
 - `POOL_SIZE_MIN`：触发重新爬取的最小代理池数量阈值
 - `PROXY_REGION`：是否启用代理地区属性（默认 `True`）
+- `REGION_API_URL`/`REGION_LOOKUP_TIMEOUT`/`REGION_LOOKUP_COOLDOWN`：地区解析 API 模板（默认 `https://ipwho.is/{ip}`）、单次超时（3 秒）、连续失败 3 次后的熔断冷却（300 秒）
 - `PROXY_STRATEGY`：默认代理更换方式（`random`/`round_robin`/`weighted`）
 - `GATEWAY_ENABLED`：`all` 命令是否同时启动网关（默认 `True`）
 - `GATEWAY_HOST`/`GATEWAY_PORT`：网关监听地址和端口（默认 `0.0.0.0:5011`）
