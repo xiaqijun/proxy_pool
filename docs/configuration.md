@@ -198,6 +198,8 @@ sing-box 运行日志路径。
 
 ## WAF 检测
 
+> 运行时指纹覆盖：工作台「WAF 指纹规则」面板与 MCP 工具 `waf_rule_save` / `waf_rule_delete` 可以新增、修改、停用和恢复 WAF 指纹，覆盖保存在监控 SQLite 的 `waf_rules_override`，优先于内置定义（`helper/waf.py` 中的 `BUILTIN_RULES`）；网关在请求入口约 2 秒内热加载，无需重启。下面仍列出来自 `setting.py` / 环境变量的静态 WAF 配置，其中 `WAF_CUSTOM_*` 旧式自定义规则继续生效并与运行时指纹共存。
+
 以下配置只影响网关的普通 HTTP 转发。HTTPS CONNECT 隧道内容已加密，无法检测目标站 WAF。
 
 ### `WAF_DETECT_ENABLED`

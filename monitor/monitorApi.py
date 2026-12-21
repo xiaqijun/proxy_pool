@@ -35,6 +35,7 @@ from flask import (
 
 from handler.configHandler import ConfigHandler
 from helper.proxy import Proxy
+from helper.waf import BUILTIN_RULE_MAP, effectiveWafRuleEntries, normalizeWafRule
 from helper.strategy import (
     STRATEGY_DESCRIPTIONS,
     STRATEGY_RANDOM,
@@ -178,6 +179,7 @@ def _configSummary(store=None):
             "custom_headers": len(conf.wafCustomHeaders),
             "custom_keywords": len(conf.wafCustomKeywords),
             "custom_status": conf.wafCustomStatus,
+            "fingerprints": _wafRulesPayload(store)["counts"],
         },
         "chain": {
             "enabled": conf.gatewayChainEnabled,
@@ -296,6 +298,126 @@ def _buildConfigOverrides(payload):
             overrides["gatewayChainHopSources"] = result
 
     return overrides
+
+
+# ----------------------------------------------------------------------
+# WAF 指纹规则（运行时添加 / 修改 / 恢复默认）
+# ----------------------------------------------------------------------
+_WAF_RULE_EDITABLE_KEYS = ("name", "title", "enabled", "headers", "keywords",
+                           "status_codes", "threshold")
+
+
+def _wafRulesPayload(store=None):
+    """返回 WAF 指纹规则全量视图（内置默认 + 内置覆盖 + 自定义）"""
+    store = store or MonitorStore()
+    conf = ConfigHandler()
+    override = store.getWafRulesOverride() if store.enabled else {}
+    rules = effectiveWafRuleEntries(override)
+    counts = {
+        "total": len(rules),
+        "enabled": sum(1 for rule in rules if rule.get("enabled", True)),
+        "builtin": sum(1 for rule in rules if rule.get("builtin")),
+        "overridden": sum(1 for rule in rules if rule.get("overridden")),
+        "custom": sum(1 for rule in rules if not rule.get("builtin")),
+    }
+    return {
+        "enabled": bool(conf.wafDetectEnabled),
+        "threshold": int(conf.wafScoreThreshold),
+        "rules": rules,
+        "counts": counts,
+    }
+
+
+def _findWafRuleEntry(rules, name):
+    for rule in rules:
+        if rule.get("name") == name:
+            return rule
+    return None
+
+
+def _saveWafRule(store, payload):
+    """新增/修改 WAF 指纹规则；内置规则同名即保存覆盖，返回规范化规则 dict"""
+    if not isinstance(payload, dict):
+        raise ValueError("规则格式错误，必须是 JSON 对象")
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("规则名称必填")
+    name = name.strip()
+    override = store.getWafRulesOverride()
+    entries = effectiveWafRuleEntries(override)
+    existing = _findWafRuleEntry(entries, name)
+    base = None
+    if existing is not None:
+        base = dict((key, existing.get(key)) for key in _WAF_RULE_EDITABLE_KEYS)
+    normalized = normalizeWafRule(payload, base=base)
+
+    if not isinstance(override, dict):
+        override = {}
+    if normalized["name"] in BUILTIN_RULE_MAP:
+        builtin = dict(override.get("builtin") or {})
+        builtin[normalized["name"]] = normalized
+        override["builtin"] = builtin
+    else:
+        custom = list(override.get("custom") or [])
+        replaced = False
+        next_custom = []
+        for item in custom:
+            item_name = item.get("name") if isinstance(item, dict) else None
+            if item_name == normalized["name"]:
+                if not replaced:
+                    next_custom.append(normalized)
+                    replaced = True
+            else:
+                next_custom.append(item)
+        if not replaced:
+            next_custom.append(normalized)
+        override["custom"] = next_custom
+
+    if not store.setWafRulesOverride(override):
+        raise RuntimeError("保存 WAF 指纹规则失败")
+    return normalized
+
+
+def _deleteWafRule(store, name):
+    """删除自定义规则，或移除内置规则的修改恢复默认"""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("规则名称必填")
+    name = name.strip()
+    override = store.getWafRulesOverride()
+    if not isinstance(override, dict):
+        override = {}
+    if name in BUILTIN_RULE_MAP:
+        builtin = dict(override.get("builtin") or {})
+        if name not in builtin:
+            raise ValueError("内置规则未被修改，无需恢复默认")
+        builtin.pop(name, None)
+        if builtin:
+            override["builtin"] = builtin
+        else:
+            override.pop("builtin", None)
+        if not store.setWafRulesOverride(override):
+            raise RuntimeError("恢复内置 WAF 指纹失败")
+        return {"name": name, "deleted": False, "restored": True}
+
+    custom = list(override.get("custom") or [])
+    next_custom = [
+        item for item in custom
+        if not (isinstance(item, dict) and item.get("name") == name)
+    ]
+    if len(next_custom) == len(custom):
+        raise ValueError("自定义规则不存在: %s" % name)
+    if next_custom:
+        override["custom"] = next_custom
+    else:
+        override.pop("custom", None)
+    if not store.setWafRulesOverride(override):
+        raise RuntimeError("删除自定义 WAF 指纹失败")
+    return {"name": name, "deleted": True, "restored": False}
+
+
+def _resetWafRules(store):
+    if not store.clearWafRulesOverride():
+        raise RuntimeError("恢复 WAF 默认指纹失败")
 
 
 def _poolStats(proxies):
@@ -692,6 +814,55 @@ def waf():
         "rules": store.getWafRuleCounts(hours),
         "recent": store.getRecentWafEvents(20),
     }
+
+
+@monitor_bp.route("/api/waf/rules", methods=["GET", "POST"])
+@login_required
+def wafRules():
+    store = MonitorStore()
+    if not store.enabled:
+        return _monitorDisabled()
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        try:
+            saved = _saveWafRule(store, data)
+        except ValueError as error:
+            return {"code": 400, "src": str(error)}, 400
+        except RuntimeError as error:
+            return {"code": 503, "src": str(error)}, 503
+        payload = _wafRulesPayload(store)
+        return dict({"code": 0, "saved": saved["name"],
+                     "rule": _findWafRuleEntry(payload["rules"], saved["name"])}, **payload)
+    return dict({"code": 0}, **_wafRulesPayload(store))
+
+
+@monitor_bp.route("/api/waf/rules/<name>", methods=["DELETE"])
+@login_required
+def deleteWafRule(name):
+    store = MonitorStore()
+    if not store.enabled:
+        return _monitorDisabled()
+    try:
+        result = _deleteWafRule(store, name)
+    except ValueError as error:
+        return {"code": 400, "src": str(error)}, 400
+    except RuntimeError as error:
+        return {"code": 503, "src": str(error)}, 503
+    payload = _wafRulesPayload(store)
+    return dict({"code": 0}, **result, **payload)
+
+
+@monitor_bp.route("/api/waf/rules/reset", methods=["POST"])
+@login_required
+def resetWafRules():
+    store = MonitorStore()
+    if not store.enabled:
+        return _monitorDisabled()
+    try:
+        _resetWafRules(store)
+    except RuntimeError as error:
+        return {"code": 503, "src": str(error)}, 503
+    return dict({"code": 0}, **_wafRulesPayload(store))
 
 
 @monitor_bp.route("/api/chains")

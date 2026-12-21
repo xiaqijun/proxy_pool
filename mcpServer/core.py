@@ -157,6 +157,9 @@ class McpServer(object):
             "config_reset": self._tool_config_reset,
             "chain_stats": self._tool_chain_stats,
             "fetch_url": self._tool_fetch_url,
+            "waf_rules_list": self._tool_waf_rules_list,
+            "waf_rule_save": self._tool_waf_rule_save,
+            "waf_rule_delete": self._tool_waf_rule_delete,
         }
         self._resources = [
             {
@@ -504,6 +507,71 @@ class McpServer(object):
                     "strategy": strategyProp,
                 }, ["url"]),
                 "annotations": networkWrite,
+            },
+            {
+                "name": "waf_rules_list",
+                "title": "列出 WAF 指纹规则",
+                "description": "列出当前生效的 WAF 识别指纹：内置指纹、已被运行时修改的内置指纹以及自定义指纹（包含响应头、关键词、状态码、分值、阈值与启用状态），并返回全局阈值和统计。",
+                "inputSchema": _schema(),
+                "annotations": readOnly,
+            },
+            {
+                "name": "waf_rule_save",
+                "title": "新增或修改 WAF 指纹",
+                "description": "新增自定义 WAF 指纹，或修改已有指纹（与内置指纹同名时为覆盖内置定义，可只提交要修改的字段）。字段：name（规则标识）、title、enabled、headers [{name,value,score}]、keywords [{value,score}]、status_codes、threshold（1~20，留空用全局阈值）。修改内置规则后可调用 waf_rule_delete 恢复默认；保存后网关约 2 秒内热生效。",
+                "inputSchema": _schema({
+                    "name": {
+                        "type": "string",
+                        "description": "规则标识（字母/数字/下划线/点/连字符，最长 64；与内置规则同名时覆盖内置规则）",
+                    },
+                    "title": {"type": "string", "description": "显示名称（可选，最长 80）"},
+                    "enabled": {"type": "boolean", "description": "是否启用该指纹"},
+                    "headers": {
+                        "type": "array",
+                        "description": "响应头信号列表；score 为命中分值（1~20，默认 2）",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "description": "响应头名称，支持以 * 结尾的前缀匹配"},
+                                "value": {"type": ["string", "null"], "description": "可选：响应头值需包含的子串（不区分大小写）"},
+                                "score": {"type": "integer", "minimum": 1, "maximum": 20},
+                            },
+                            "required": ["name"],
+                        },
+                    },
+                    "keywords": {
+                        "type": "array",
+                        "description": "响应体关键词信号列表；score 为命中分值（1~20，默认 2）",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "value": {"type": "string", "description": "关键词（不区分大小写，自动解压/解码响应体）"},
+                                "score": {"type": "integer", "minimum": 1, "maximum": 20},
+                            },
+                            "required": ["value"],
+                        },
+                    },
+                    "status_codes": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 100, "maximum": 599},
+                        "description": "附加状态码（仅在其他信号命中时额外 +1 分，不能单独触发）",
+                    },
+                    "threshold": {
+                        "type": ["integer", "null"],
+                        "minimum": 1, "maximum": 20,
+                        "description": "该规则的命中阈值（1~20）；null/省略使用全局阈值",
+                    },
+                }, ["name"]),
+                "annotations": writable,
+            },
+            {
+                "name": "waf_rule_delete",
+                "title": "删除 WAF 指纹或恢复默认",
+                "description": "删除自定义 WAF 指纹规则；对内置指纹则移除其运行时修改、恢复内置默认定义。保存/删除后网关约 2 秒内热生效。",
+                "inputSchema": _schema({
+                    "name": {"type": "string", "description": "要删除/恢复默认的规则标识"},
+                }, ["name"]),
+                "annotations": writable,
             },
         ]
 
@@ -981,6 +1049,55 @@ class McpServer(object):
                     response.close()
                 except Exception:
                     pass
+
+    # ------------------------------------------------------------------
+    # WAF 指纹规则
+    # ------------------------------------------------------------------
+    def _tool_waf_rules_list(self, arguments):
+        from monitor import monitorApi
+        return monitorApi._wafRulesPayload(self._getStore())
+
+    def _tool_waf_rule_save(self, arguments):
+        from monitor import monitorApi
+        store = self._getStore()
+        if not store.enabled:
+            raise ToolError("监控存储未启用（MONITOR_ENABLED=false），无法保存 WAF 指纹规则")
+        try:
+            saved = monitorApi._saveWafRule(store, arguments)
+        except (ValueError, RuntimeError) as error:
+            raise ToolError(str(error))
+        payload = monitorApi._wafRulesPayload(store)
+        return {
+            "saved": saved["name"],
+            "rule": monitorApi._findWafRuleEntry(payload["rules"], saved["name"]),
+            "rules": payload["rules"],
+            "counts": payload["counts"],
+            "enabled": payload["enabled"],
+            "threshold": payload["threshold"],
+            "note": "WAF 指纹保存后网关约 2 秒内热生效，无需重启",
+        }
+
+    def _tool_waf_rule_delete(self, arguments):
+        from monitor import monitorApi
+        store = self._getStore()
+        if not store.enabled:
+            raise ToolError("监控存储未启用（MONITOR_ENABLED=false），无法修改 WAF 指纹规则")
+        name = self._requiredString(arguments, "name")
+        try:
+            result = monitorApi._deleteWafRule(store, name)
+        except (ValueError, RuntimeError) as error:
+            raise ToolError(str(error))
+        payload = monitorApi._wafRulesPayload(store)
+        return {
+            "name": result["name"],
+            "deleted": result["deleted"],
+            "restored": result["restored"],
+            "rules": payload["rules"],
+            "counts": payload["counts"],
+            "enabled": payload["enabled"],
+            "threshold": payload["threshold"],
+            "note": "WAF 指纹修改后网关约 2 秒内热生效，无需重启",
+        }
 
     # ------------------------------------------------------------------
     # 资源

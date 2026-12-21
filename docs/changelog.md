@@ -76,6 +76,13 @@
     - 复用 `ProxyHandler`、`MonitorStore` 与工作台运行时配置/策略接口；配置输出中订阅地址脱敏；`fetch_url` 优先网关（重试/WAF/多级链），不可用时回退池内直连代理
     - HTTP 鉴权 `MCP_AUTH_TOKEN`（Bearer）、Origin 仅允许 localhost；新增 `MCP_ENABLED`、`MCP_FETCH_TIMEOUT`、`MCP_FETCH_MAX_BYTES` 配置
     - 新增 `tests/unit/test_mcp_server.py` 与 `tests/api/test_mcp_api.py`（总计 700 用例通过）；新增 `docs/mcp.md` 与客户端配置示例
+21. **WAF 识别指纹支持在线添加与修改**; (2026-12-21)
+    - 工作台新增「WAF 指纹规则」面板：内置 15 条指纹可编辑/停用/恢复默认，支持新增自定义指纹、配置响应头/关键词信号与分值、状态码、规则阈值，支持一键恢复全部默认
+    - `helper/waf.py`：`WafRule` 新增 `title`/`enabled`/`threshold`；新增 `normalizeWafRule`、`effectiveWafRuleEntries`、`buildWafRules` 与默认中文标题；支持按规则阈值独立判定、禁用规则跳过
+    - 运行时覆盖存于监控 SQLite `waf_rules_override`（MonitorStore `getWafRulesOverride/setWafRulesOverride/clearWafRulesOverride`）；网关在请求入口热加载（约 2 秒），无需重启
+    - 新增工作台接口：`GET/POST /dashboard/api/waf/rules`、`DELETE /dashboard/api/waf/rules/<name>`、`POST /dashboard/api/waf/rules/reset`；`/dashboard/api/overview` 的 `config.waf.fingerprints` 返回指纹数量
+    - MCP 新增 `waf_rules_list`、`waf_rule_save`、`waf_rule_delete` 三个工具（共 15 个；支持部分字段修改与内置规则恢复默认）
+    - 新增 `tests/unit/test_waf_rules.py`、`tests/unit/test_gateway_waf_runtime.py` 及 MonitorStore/Monitor API/MCP 测试（总计 747 用例通过）；重新构建前端静态资源并更新文档
 
 ## 2.6.0 (2026-10-26)
 

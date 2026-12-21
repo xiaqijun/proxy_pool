@@ -402,12 +402,11 @@ export default function ConfigPanel({
           <strong>{monitor.refresh_seconds ?? "-"} s</strong>
         </div>
         <div>
-          <span>WAF 自定义规则</span>
+          <span>WAF 指纹规则</span>
           <strong>
-            {(waf.custom_headers || 0) +
-              (waf.custom_keywords || 0) +
-              (waf.custom_status?.length || 0)}{" "}
-            条
+            {waf.fingerprints
+              ? `内置 ${waf.fingerprints.builtin} · 修改 ${waf.fingerprints.overridden} · 自定义 ${waf.fingerprints.custom}`
+              : "-"}
           </strong>
         </div>
       </div>

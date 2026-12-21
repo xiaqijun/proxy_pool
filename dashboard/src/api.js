@@ -53,6 +53,20 @@ export const api = {
       body: JSON.stringify({ proxy }),
     }),
   waf: (hours = 24) => request(`/dashboard/api/waf?hours=${hours}`),
+  wafRules: () => request("/dashboard/api/waf/rules"),
+  saveWafRule: (rule) =>
+    request("/dashboard/api/waf/rules", {
+      method: "POST",
+      body: JSON.stringify(rule),
+    }),
+  deleteWafRule: (name) =>
+    request(`/dashboard/api/waf/rules/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  resetWafRules: () =>
+    request("/dashboard/api/waf/rules/reset", {
+      method: "POST",
+    }),
   chains: (hours = 24, top = 10) =>
     request(`/dashboard/api/chains?hours=${hours}&top=${top}`),
   config: () => request("/dashboard/api/config"),

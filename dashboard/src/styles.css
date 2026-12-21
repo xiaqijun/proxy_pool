@@ -1062,3 +1062,217 @@ code,
   border: 1px dashed var(--border-strong);
   border-radius: 8px;
 }
+
+/* ---------- WAF 指纹规则管理 ---------- */
+
+.waf-rules-panel {
+  margin-top: 16px;
+}
+
+.waf-rules-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.waf-rule-form {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: rgba(7, 12, 22, 0.55);
+}
+
+.waf-rule-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.waf-rule-form-head h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.waf-rule-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.waf-rule-form-grid.narrow-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+}
+
+.waf-rule-enabled {
+  margin-bottom: 9px;
+  padding: 0 0 8px;
+}
+
+.signal-section {
+  margin: 6px 0 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(10, 16, 28, 0.55);
+}
+
+.signal-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.signal-section .muted.small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+.signal-empty {
+  padding: 6px 2px;
+}
+
+.signal-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.signal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) 76px 58px;
+  gap: 6px;
+  align-items: center;
+}
+
+.signal-row.keyword-row,
+.signal-row-labels.keyword-labels {
+  grid-template-columns: minmax(0, 1fr) 76px 58px;
+}
+
+.signal-row-labels {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.signal-row-labels span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.signal-row-labels.keyword-labels {
+  grid-template-columns: minmax(0, 1fr) 76px 58px;
+}
+
+.waf-rule-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(10, 16, 28, 0.6);
+}
+
+.waf-rule-card + .waf-rule-card {
+  margin-top: 8px;
+}
+
+.waf-rule-card.is-disabled {
+  opacity: 0.62;
+}
+
+.waf-rule-card.is-editing {
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.waf-rule-list {
+  margin-top: 4px;
+}
+
+.waf-rule-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.waf-rule-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.waf-rule-title-row strong {
+  font-size: 13px;
+}
+
+.waf-rule-meta {
+  margin-top: 4px;
+}
+
+.waf-rule-preview {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  opacity: 0.85;
+}
+
+.waf-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .waf-rule-form-grid,
+  .waf-rule-form-grid.narrow-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .signal-row,
+  .signal-row.keyword-row,
+  .signal-row-labels.keyword-labels {
+    grid-template-columns: 1fr 64px 58px;
+  }
+
+  .signal-row-labels {
+    display: none;
+  }
+
+  .signal-row:not(.keyword-row) input:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .signal-row:not(.keyword-row) input:nth-child(2) {
+    grid-column: 1 / 2;
+  }
+
+  .signal-row:not(.keyword-row) input:nth-child(3) {
+    grid-column: 2 / 3;
+  }
+
+  .waf-rule-card {
+    flex-direction: column;
+  }
+
+  .waf-rule-actions {
+    justify-content: flex-start;
+  }
+}

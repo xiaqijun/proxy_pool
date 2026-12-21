@@ -7,7 +7,7 @@ ProxyPool 内置 **MCP（Model Context Protocol）服务端**，让 Claude Deskt
   - **stdio**（推荐本地客户端使用）：`python proxyPool.py mcp`
   - **Streamable HTTP**：随 API 服务挂载在 `http://HOST:PORT/mcp`（默认 `http://127.0.0.1:5010/mcp`）；也可独立启动
 - 依赖：仅使用现有 Flask / requests / Redis 客户端，**无需安装额外包**
-- 提供：12 个工具、2 个资源、1 个提示模板
+- 提供：15 个工具、2 个资源、1 个提示模板
 
 ## 1. stdio 方式（本地 AI 客户端）
 
@@ -131,6 +131,9 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 | `config_reset` | 清除运行时配置覆盖，恢复 `setting.py`/环境变量默认值（不影响策略覆盖） | 无 |
 | `chain_stats` | 网关多级代理链统计：请求、成功率、平均级数、级数分布、Top 链路、第一级 | `hours`（1~168）、`top`（1~50） |
 | `fetch_url` | 通过网关（优先）或池内代理发起 HTTP 请求，返回状态、响应头、响应体（默认上限 64KB，超出 `truncated=true`）、耗时 | `url`（必填）、`method`、`headers`、`body`、`timeout`、`max_bytes`、`strategy`（仅直接代理时） |
+| `waf_rules_list` | 列出当前生效的 WAF 指纹规则（内置/已修改内置/自定义）及全局阈值、统计 | 无 |
+| `waf_rule_save` | 新增自定义 WAF 指纹或修改已有指纹（与内置规则同名时为覆盖）；可只提交要修改字段 | `name`（必填）、`title`、`enabled`、`headers` [{`name`,`value`,`score`}]、`keywords` [{`value`,`score`}]、`status_codes`、`threshold`（1~20 或省略） |
+| `waf_rule_delete` | 删除自定义 WAF 指纹；对内置指纹则移除修改、恢复默认定义 | `name`（必填） |
 
 工具统一返回 MCP `CallToolResult`：
 
@@ -152,6 +155,15 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 2. 否则回退为直接从代理池取一个代理（按 `strategy` 或当前生效策略；HTTPS 目标优先支持 HTTPS 的代理），通过该代理请求。
 3. 仅支持 `http://` / `https://` 目标；响应体默认最多 64KB（`MCP_FETCH_MAX_BYTES`，可在参数中调整到 1MB 以内）；只返回文本解码后的 body。
 4. 网关/代理不可用、超时或目标地址非法时返回 `isError: true` 及原因。
+
+### WAF 指纹规则
+
+- 内置指纹共 15 条（`cloudflare`、`akamai`、`aws_waf`、`imperva`、`sucuri`、`f5_bigip`、`modsecurity`、`barracuda`、`fortiweb`、`aliyun_waf`、`tencent_waf`、`baidu_yunjiasu`、`safedog`、`knownsec`、`generic`）；使用内置规则名保存即作为该规则的运行时覆盖（未提交字段保留当前值）；
+- 能添加的信号：响应头（`name` 必填，支持 `x-waf-*` 这样的 `*` 后缀前缀匹配；`value` 可选，不区分大小写；`score` 1~20，默认 2）、关键词（不区分大小写，自动解压 gzip/deflate 与 chunked；`score` 1~20，默认 2）、状态码（100~599；仅在其他信号命中时额外 +1 分，不能单独判定）；每条规则至少需要一个响应头或关键词信号；
+- 命中判定：同一规则内所有命中的响应头/关键词分值累加，达到该规则 `threshold`（未设置时使用全局 `WAF_SCORE_THRESHOLD`）即判定命中；`enabled=false` 的规则跳过；规则名允许字母/数字/下划线/点/连字符（`custom` 为保留名）；
+- 规则覆盖保存于监控 SQLite 的 `waf_rules_override`（与工作台共享）；保存/删除后网关在下一个请求热加载（读取缓存约 2 秒），无需重启；网关的 `WAF_DETECT_ENABLED` 仍由 `setting.py` 控制；
+- 可用 `waf_rules_list` 查看当前规则与 `counts`（`builtin`/`overridden`/`custom`）；`waf_rule_delete` 删除自定义规则或恢复内置默认；MCP 不提供"恢复全部默认"工具，可在工作台一键重置；
+- 与旧的环境变量规则（`WAF_CUSTOM_HEADERS` / `WAF_CUSTOM_KEYWORDS` / `WAF_CUSTOM_STATUS`，命中记为 `custom`）兼容共存。
 
 ## 4. 资源与提示
 
@@ -180,6 +192,6 @@ curl.exe -sS -X POST http://127.0.0.1:5010/mcp `
 - **stdio 优先**：本地 AI 客户端建议直接用 stdio，不暴露网络端口。
 - **HTTP 暴露**：绑定 `127.0.0.1` 或设置 `MCP_AUTH_TOKEN`；`MCP` 工具与工作台是管理面能力（含删除代理、修改配置、经代理发起请求），不要无认证暴露到公网。
 - **协议覆盖范围**：仅实现工具/资源/提示与初始化握手，未实现 `sampling`、`roots`、`elicitation`、进度通知、工具列表变更通知、资源订阅、服务端 SSE 推送和会话恢复；协议版本以 `initialize` 协商结果为准。
-- **与工作台互通**：MCP、工作台、API、网关共享同一 Redis 代理池与监控 SQLite；运行时配置、策略覆盖实时互通。
+- **与工作台互通**：MCP、工作台、API、网关共享同一 Redis 代理池与监控 SQLite；运行时配置、策略覆盖与 WAF 指纹覆盖实时互通。
 - **多进程/多 worker**：Streamable HTTP 会话保存在当前进程内存；若 API 以多 worker（gunicorn）部署，客户端应保持同一会话命中同一 worker（通常单客户端连续请求即可；负载均衡下需要会话粘性，或直接使用 stdio）。
 - **测试**：`tests/unit/test_mcp_server.py`、`tests/api/test_mcp_api.py`。

@@ -7,6 +7,7 @@ import ProxyTable from "./components/ProxyTable";
 import StatCard from "./components/StatCard";
 import TrendChart from "./components/TrendChart";
 import WafPanel from "./components/WafPanel";
+import WafRulesPanel from "./components/WafRulesPanel";
 
 const DEFAULT_FILTERS = {
   q: "",
@@ -456,6 +457,8 @@ export default function App() {
             busy={strategyBusy}
           />
         </section>
+
+        <WafRulesPanel notify={notify} />
 
         <ProxyTable
           data={proxyData}

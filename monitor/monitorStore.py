@@ -14,6 +14,7 @@ __author__ = 'JHao'
 
 import atexit
 import contextlib
+import copy
 import json
 import os
 import queue
@@ -135,6 +136,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 
 STRATEGY_SETTING = "strategy_override"
 RUNTIME_CONFIG_SETTING = "runtime_config_override"
+WAF_RULES_SETTING = "waf_rules_override"
 
 
 class MonitorStore(withMetaclass(Singleton)):
@@ -156,6 +158,9 @@ class MonitorStore(withMetaclass(Singleton)):
         self._runtime_config_lock = threading.RLock()
         self._runtime_config_cache_time = 0
         self._runtime_config_cache_value = {}
+        self._waf_rules_lock = threading.RLock()
+        self._waf_rules_cache_time = 0
+        self._waf_rules_cache_value = {}
 
         self._last_snapshot_minute = None
         self._last_prune = 0
@@ -725,6 +730,53 @@ class MonitorStore(withMetaclass(Singleton)):
 
     def clearRuntimeConfig(self):
         return self.setRuntimeConfig({})
+
+    # ######################## WAF fingerprint rules override ########################
+
+    def getWafRulesOverride(self):
+        """
+        读取 WAF 指纹规则运行时覆盖（2 秒进程内缓存）
+
+        结构：{"builtin": {规则名: 完整规则 dict}, "custom": [完整规则 dict, ...]}
+        """
+        if not self.enabled:
+            return {}
+        now = time.time()
+        with self._waf_rules_lock:
+            if now - self._waf_rules_cache_time < 2:
+                return copy.deepcopy(self._waf_rules_cache_value)
+            raw = self.getSetting(WAF_RULES_SETTING)
+            value = {}
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        value = parsed
+                except Exception:
+                    value = {}
+            self._waf_rules_cache_value = value
+            self._waf_rules_cache_time = now
+            return copy.deepcopy(value)
+
+    def setWafRulesOverride(self, override):
+        """保存 WAF 指纹规则覆盖；空对象或空 builtin/custom 等价于清除"""
+        if not self.enabled:
+            return False
+        value = copy.deepcopy(override) if isinstance(override, dict) else {}
+        has_rules = bool(value.get("builtin") or value.get("custom"))
+        if not has_rules:
+            value = {}
+            ok = self.deleteSetting(WAF_RULES_SETTING)
+        else:
+            ok = self.setSetting(WAF_RULES_SETTING,
+                                 json.dumps(value, ensure_ascii=False, sort_keys=True))
+        with self._waf_rules_lock:
+            self._waf_rules_cache_value = value
+            self._waf_rules_cache_time = time.time()
+        return ok
+
+    def clearWafRulesOverride(self):
+        return self.setWafRulesOverride({})
 
     # ######################## settings / runtime strategy ########################
 

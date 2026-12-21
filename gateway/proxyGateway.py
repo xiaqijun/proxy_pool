@@ -18,6 +18,7 @@ import asyncio
 import base64
 import contextlib
 import ipaddress
+import json
 import random
 import ssl
 import struct
@@ -33,7 +34,7 @@ from helper.strategy import (
     UnknownStrategyError,
     normalizeStrategy,
 )
-from helper.waf import NO_WAF, WafDetector
+from helper.waf import NO_WAF, WafDetector, buildWafRules
 
 CRLF = "\r\n"
 BUFFER_SIZE = 64 * 1024
@@ -644,13 +645,7 @@ class ProxyGateway(object):
         self.waf_body_read_timeout = max(float(self.conf.wafBodyReadTimeout), 0.1)
         self.waf_max_replay_body = max(int(self.conf.wafMaxReplayBody), 0)
         self.waf_detector = None
-        if self.waf_enabled:
-            self.waf_detector = WafDetector(
-                threshold=self.conf.wafScoreThreshold,
-                custom_headers=self.conf.wafCustomHeaders,
-                custom_keywords=self.conf.wafCustomKeywords,
-                custom_status=self.conf.wafCustomStatus,
-            )
+        self._waf_rules_signature = None
 
         if monitor is False:
             self.monitor = None
@@ -665,6 +660,9 @@ class ProxyGateway(object):
         self.proxy_handler = ProxyHandler()
         self.log = LogHandler("gateway")
         self._server = None
+        if self.waf_enabled:
+            self._waf_rules_signature = self._runtimeWafRulesSignature()
+            self.waf_detector = self._buildWafDetector()
 
     RUNTIME_CHAIN_KEYS = (
         "gatewayChainEnabled", "gatewayChainMax", "gatewayChainRandom",
@@ -710,6 +708,57 @@ class ProxyGateway(object):
         except Exception as error:
             self.log.warning("Apply runtime chain config failed: %s" % error)
 
+    def _runtimeWafOverride(self):
+        """读取运行时 WAF 指纹覆盖（Monitor 未启用/不可用时回退空覆盖）"""
+        store = getattr(self, "monitor", None)
+        if store is None:
+            return {}
+        try:
+            if not store.enabled:
+                return {}
+            override = store.getWafRulesOverride()
+            return override if isinstance(override, dict) else {}
+        except Exception:
+            return {}
+
+    def _runtimeWafRulesSignature(self):
+        override = self._runtimeWafOverride()
+        if not override or (not override.get("builtin") and not override.get("custom")):
+            return None
+        try:
+            return json.dumps(override, sort_keys=True, ensure_ascii=False, default=str)
+        except Exception:
+            return None
+
+    def _buildWafDetector(self):
+        override = self._runtimeWafOverride()
+        rules = buildWafRules(override)
+        return WafDetector(
+            threshold=self.conf.wafScoreThreshold,
+            custom_headers=self.conf.wafCustomHeaders,
+            custom_keywords=self.conf.wafCustomKeywords,
+            custom_status=self.conf.wafCustomStatus,
+            rules=rules,
+        )
+
+    def _applyRuntimeWafConfig(self):
+        """前端/MCP 修改 WAF 指纹规则后，在请求入口热更新检测器"""
+        if not getattr(self, "waf_enabled", False):
+            return
+        try:
+            signature = self._runtimeWafRulesSignature()
+        except Exception:
+            return
+        if signature == self._waf_rules_signature:
+            return
+        try:
+            detector = self._buildWafDetector()
+            self.waf_detector = detector
+            self._waf_rules_signature = signature
+            self.log.info("WAF rules reloaded (%d rules)" % len(detector.rules))
+        except Exception as error:
+            self.log.warning("Apply runtime WAF rules failed: %s" % error)
+
     async def start(self):
         self._server = await asyncio.start_server(
             self.handleClient, self.host, self.port, limit=MAX_HEADER_SIZE
@@ -737,6 +786,7 @@ class ProxyGateway(object):
         peer = writer.get_extra_info("peername")
         # 每个请求入口检查前端保存的运行时链路配置（2 秒缓存，开销极小）
         self._applyRuntimeChainConfig()
+        self._applyRuntimeWafConfig()
         try:
             try:
                 raw_head = await asyncio.wait_for(

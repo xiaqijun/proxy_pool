@@ -187,6 +187,7 @@ class TestMcpProtocol:
             "pool_status", "pool_count", "pool_list", "proxy_get", "proxy_delete",
             "strategy_get", "strategy_set", "config_get", "config_update",
             "config_reset", "chain_stats", "fetch_url",
+            "waf_rules_list", "waf_rule_save", "waf_rule_delete",
         ]
         for tool in tools:
             assert tool["description"]
@@ -424,6 +425,86 @@ class TestMcpResourcesAndPrompts:
         assert bad["error"]["code"] == INVALID_PARAMS
 
 
+class TestMcpWafTools:
+
+    def test_waf_rules_list_defaults(self, server):
+        payload = _payload(_call(server, "waf_rules_list"))
+        assert payload["enabled"] is True
+        assert payload["threshold"] == 2
+        assert payload["counts"]["builtin"] >= 10
+        assert payload["counts"]["custom"] == 0
+        assert payload["counts"]["overridden"] == 0
+        cloudflare = next(item for item in payload["rules"] if item["name"] == "cloudflare")
+        assert cloudflare["builtin"] is True
+
+    def test_waf_rule_save_modify_delete(self, server):
+        payload = _payload(_call(server, "waf_rule_save", {
+            "name": "acme_waf",
+            "title": "Acme WAF",
+            "headers": [{"name": "x-acme-waf", "value": "blocked", "score": 3}],
+            "keywords": [{"value": "请求被拦截", "score": 2}],
+            "status_codes": [403],
+            "threshold": 2,
+        }))
+        assert payload["saved"] == "acme_waf"
+        assert payload["counts"]["custom"] == 1
+        rule = payload["rule"]
+        assert rule["title"] == "Acme WAF"
+        assert rule["builtin"] is False
+        assert rule["headers"][0]["name"] == "x-acme-waf"
+        assert rule["keywords"][0]["value"] == "请求被拦截"
+        assert payload["rules"] and any(item["name"] == "acme_waf" for item in payload["rules"])
+
+        # 部分更新
+        payload = _payload(_call(server, "waf_rule_save", {
+            "name": "acme_waf", "enabled": False,
+        }))
+        assert payload["rule"]["enabled"] is False
+        assert payload["rule"]["headers"][0]["name"] == "x-acme-waf"
+        assert payload["counts"]["custom"] == 1
+
+        # 非法规则返回工具错误
+        error = _error_payload(_call(server, "waf_rule_save", {
+            "name": "empty_rule", "keywords": [],
+        }))
+        assert "至少需要" in error["error"]
+        error = _error_payload(_call(server, "waf_rule_save", {
+            "name": "bad name", "keywords": ["x"],
+        }))
+        assert "规则名称" in error["error"]
+
+        # 修改内置规则
+        payload = _payload(_call(server, "waf_rule_save", {
+            "name": "cloudflare", "threshold": 4,
+        }))
+        assert payload["rule"]["overridden"] is True
+        assert payload["rule"]["threshold"] == 4
+        assert payload["counts"]["overridden"] == 1
+        assert any(h["name"] == "cf-mitigated" for h in payload["rule"]["headers"])
+
+        # 恢复内置默认
+        payload = _payload(_call(server, "waf_rule_delete", {"name": "cloudflare"}))
+        assert payload["restored"] is True
+        assert payload["deleted"] is False
+        assert payload["counts"]["overridden"] == 0
+        cloudflare = next(item for item in payload["rules"] if item["name"] == "cloudflare")
+        assert cloudflare["threshold"] is None and cloudflare["enabled"] is True
+        error = _error_payload(_call(server, "waf_rule_delete", {"name": "cloudflare"}))
+        assert "未被修改" in error["error"]
+
+        # 删除自定义规则
+        payload = _payload(_call(server, "waf_rule_delete", {"name": "acme_waf"}))
+        assert payload["deleted"] is True
+        assert payload["restored"] is False
+        assert payload["counts"]["custom"] == 0
+        error = _error_payload(_call(server, "waf_rule_delete", {"name": "acme_waf"}))
+        assert "不存在" in error["error"]
+
+    def test_waf_rule_save_requires_name(self, server):
+        error = _error_payload(_call(server, "waf_rule_save", {"keywords": ["x"]}))
+        assert "规则名称必填" in error["error"]
+
+
 class TestMcpFetchUrl:
 
     def test_fetch_url_direct_proxy(self, server, handler):
@@ -533,7 +614,7 @@ class TestMcpHelpersAndStdio:
         assert responses[0]["id"] == 1
         assert responses[0]["result"]["serverInfo"]["name"] == "proxy-pool-mcp"
         assert responses[1]["id"] == 2
-        assert len(responses[1]["result"]["tools"]) == 12
+        assert len(responses[1]["result"]["tools"]) == 15
         assert responses[2]["error"]["code"] == PARSE_ERROR
         # 通知不会产生输出，stdout 也没有横幅/日志污染
         raw_text = output.getvalue().decode("utf-8")

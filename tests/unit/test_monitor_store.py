@@ -267,6 +267,40 @@ class TestRuntimeConfig:
         fresh.stop()
 
 
+class TestWafRulesOverride:
+
+    def test_set_get_clear(self):
+        store = MonitorStore()
+        assert store.getWafRulesOverride() == {}
+
+        override = {
+            "builtin": {"cloudflare": {"name": "cloudflare", "enabled": False}},
+            "custom": [{"name": "acme", "keywords": [{"value": "blocked", "score": 2}]}],
+        }
+        assert store.setWafRulesOverride(override) is True
+        assert store.getWafRulesOverride() == override
+
+        # 返回值是深拷贝，外部修改不影响缓存/存储
+        cached = store.getWafRulesOverride()
+        cached["custom"][0]["name"] = "changed"
+        assert store.getWafRulesOverride() == override
+
+        assert store.clearWafRulesOverride() is True
+        assert store.getWafRulesOverride() == {}
+        store.stop()
+
+    def test_persisted_across_store_reload(self):
+        store = MonitorStore()
+        store.setWafRulesOverride({"custom": [{"name": "acme", "keywords": ["x"]}]})
+        store.stop()
+        Singleton._inst.pop(MonitorStore, None)
+        fresh = MonitorStore()
+        payload = fresh.getWafRulesOverride()
+        assert payload["custom"][0]["name"] == "acme"
+        fresh.clearWafRulesOverride()
+        fresh.stop()
+
+
 class TestMonitorHealth:
 
     def test_health_ok(self):

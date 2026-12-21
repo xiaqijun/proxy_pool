@@ -89,6 +89,18 @@ MONITOR_AUTH_PASSWORD=your-strong-password
 - WAF 类型分布
 - 最近 WAF 事件（时间、规则、分数、目标、代理、是否重试/最终拦截）
 
+### WAF 指纹规则管理
+
+工作台「WAF 指纹规则」面板可在线维护 WAF 识别指纹（无需修改 `setting.py`、无需重启）：
+
+- **内置 15 条指纹**：`cloudflare`、`akamai`、`aws_waf`、`imperva`、`sucuri`、`f5_bigip`、`modsecurity`、`barracuda`、`fortiweb`、`aliyun_waf`、`tencent_waf`、`baidu_yunjiasu`、`safedog`、`knownsec`、`generic`；
+- **编辑修改**：编辑任意指纹（包括内置指纹）后保存；同名内置规则保存为运行时覆盖（列表标记「已修改」），可点击「恢复默认」回到内置定义。也可单独「停用」一条指纹；
+- **新增自定义指纹**：点击「+ 新增指纹」，填写规则名称（字母/数字/下划线/点/连字符，`custom` 为保留名）、显示名称（可选）、启用状态、规则阈值（1~20，留空用全局阈值 `WAF_SCORE_THRESHOLD`）、响应头信号（`name`、可选 `value` 包含值、`score` 1~20，`name` 支持 `x-waf-*` 前缀通配）、关键词信号（不区分大小写，`score` 1~20）、附加状态码（可选）；
+- **评分规则**：同一规则内命中的响应头/关键词分值累加（默认每个信号 2 分），达到规则阈值（或全局阈值）即判定命中；状态码仅在已有其他信号命中时额外 +1 分，不能单独触发；每条规则至少需要一个响应头或关键词信号；
+- **生效方式**：规则覆盖保存于监控 SQLite 的 `waf_rules_override`；保存、停用、删除或恢复后网关在下一个请求热加载（约 2 秒缓存），无需重启；`WAF_DETECT_ENABLED` 仍由 `setting.py`/环境变量控制；
+- **恢复全部默认**：清除所有自定义规则与内置覆盖；
+- 与 `setting.py` 的 `WAF_CUSTOM_HEADERS` / `WAF_CUSTOM_KEYWORDS` / `WAF_CUSTOM_STATUS` 旧式环境变量规则兼容共存（命中事件规则名仍为 `custom`）。
+
 ### 代理链统计
 
 工作台会把网关请求按上游链路聚合统计（包括单级代理与多级代理链）：
@@ -194,6 +206,9 @@ MONITOR_DB_PATH = "data/monitor.db"
 | `/dashboard/api/proxies/delete` | POST | 删除代理 |
 | `/dashboard/api/trends` | GET | 代理池和网关趋势 |
 | `/dashboard/api/waf` | GET | WAF 规则统计和最近事件 |
+| `/dashboard/api/waf/rules` | GET / POST | 获取全部 WAF 指纹规则（含 `enabled`、`threshold`、`counts`）；新增/修改规则（部分字段可省略；同名内置规则保存为覆盖） |
+| `/dashboard/api/waf/rules/<name>` | DELETE | 删除自定义指纹；对内置指纹则移除运行时覆盖、恢复默认定义 |
+| `/dashboard/api/waf/rules/reset` | POST | 清除全部 WAF 指纹运行时覆盖，恢复内置默认指纹 |
 | `/dashboard/api/chains` | GET | 代理链统计（级数分布 / Top 链路 / 第一级使用） |
 | `/dashboard/api/config` | GET / POST | 读取配置摘要；保存机场节点/多级代理链运行时配置 |
 | `/dashboard/api/config/reset` | POST | 清除前端保存的运行时配置覆盖 |

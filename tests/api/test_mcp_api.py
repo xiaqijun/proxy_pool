@@ -103,7 +103,7 @@ class TestMcpHttpProtocol:
         response = _mcp(client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, session=sid)
         assert response.status_code == 200
         tools = response.get_json()["result"]["tools"]
-        assert len(tools) == 12
+        assert len(tools) == 15
         assert tools[0]["name"] == "pool_status"
         assert all(tool["inputSchema"]["type"] == "object" for tool in tools)
 
@@ -381,3 +381,65 @@ class TestMcpHttpTools:
         missing = _mcp(client, {"jsonrpc": "2.0", "id": 9, "method": "resources/read",
                                 "params": {"uri": "proxy-pool://nope"}}, session=sid)
         assert missing.get_json()["error"]["code"] == -32002
+
+    def test_waf_fingerprint_tools(self, client):
+        _, sid = _init(client)
+
+        payload = _payload(_call(client, sid, "waf_rules_list"))
+        assert payload["enabled"] is True
+        assert payload["counts"]["builtin"] >= 10
+        assert payload["counts"]["custom"] == 0
+        assert payload["counts"]["overridden"] == 0
+
+        payload = _payload(_call(client, sid, "waf_rule_save", {
+            "name": "acme_waf",
+            "title": "Acme WAF",
+            "headers": [{"name": "X-Acme-WAF", "value": "blocked", "score": 3}],
+            "keywords": [{"value": "请求被拦截", "score": 2}],
+            "status_codes": [403],
+            "threshold": 2,
+        }))
+        assert payload["saved"] == "acme_waf"
+        assert payload["counts"]["custom"] == 1
+        assert payload["rule"]["builtin"] is False
+        assert payload["rule"]["headers"][0]["name"] == "x-acme-waf"
+
+        # 工作台接口（同源共享 SQLite）可见新指纹
+        login = client.post("/dashboard/api/login", json={
+            "username": "admin", "password": "test-password",
+        })
+        assert login.status_code == 200
+        dashboard = client.get("/dashboard/api/waf/rules").get_json()
+        assert dashboard["counts"]["custom"] == 1
+        assert any(item["name"] == "acme_waf" for item in dashboard["rules"])
+
+        # 部分修改
+        payload = _payload(_call(client, sid, "waf_rule_save", {
+            "name": "acme_waf", "enabled": False,
+        }))
+        assert payload["rule"]["enabled"] is False
+        assert payload["rule"]["headers"][0]["name"] == "x-acme-waf"
+
+        # 修改内置指纹并恢复
+        payload = _payload(_call(client, sid, "waf_rule_save", {
+            "name": "cloudflare", "threshold": 4,
+        }))
+        assert payload["rule"]["overridden"] is True
+        assert payload["rule"]["threshold"] == 4
+        assert payload["counts"]["overridden"] == 1
+        payload = _payload(_call(client, sid, "waf_rule_delete", {"name": "cloudflare"}))
+        assert payload["restored"] is True
+        assert payload["counts"]["overridden"] == 0
+
+        # 删除自定义指纹
+        payload = _payload(_call(client, sid, "waf_rule_delete", {"name": "acme_waf"}))
+        assert payload["deleted"] is True
+        assert payload["counts"]["custom"] == 0
+
+        # 非法指纹返回工具错误（isError=true）且不写入
+        error = _error_payload(_call(client, sid, "waf_rule_save", {
+            "name": "empty_rule", "keywords": [],
+        }))
+        assert "至少需要" in error["error"]
+        error = _error_payload(_call(client, sid, "waf_rule_delete", {"name": "acme_waf"}))
+        assert "不存在" in error["error"]

@@ -154,8 +154,12 @@ def decodeBody(body, headers):
 class WafRule(object):
     """单个 WAF 指纹规则"""
 
-    def __init__(self, name, headers=None, keywords=None, status_codes=None):
+    def __init__(self, name, headers=None, keywords=None, status_codes=None,
+                 title=None, enabled=True, threshold=None):
         self.name = name
+        self.title = title or DEFAULT_RULE_TITLES.get(name, name)
+        self.enabled = bool(enabled)
+        self.threshold = threshold
         # [(header_name, value_substr, score), ...]
         self.headers = headers or []
         # [(keyword, score), ...]
@@ -194,6 +198,26 @@ class WafRule(object):
 #   1 = 弱指纹，需要状态码或其他指纹配合
 #   2 = 较强指纹
 #   3 = 强指纹，单独出现即可判定
+
+# 内置指纹的显示名称（前端 / MCP 展示用）
+DEFAULT_RULE_TITLES = {
+    "cloudflare": "Cloudflare",
+    "akamai": "Akamai",
+    "aws_waf": "AWS WAF",
+    "imperva": "Imperva Incapsula",
+    "sucuri": "Sucuri Firewall",
+    "f5_bigip": "F5 BIG-IP ASM",
+    "modsecurity": "ModSecurity",
+    "barracuda": "Barracuda WAF",
+    "fortiweb": "FortiWeb",
+    "aliyun_waf": "阿里云 WAF",
+    "tencent_waf": "腾讯云 WAF",
+    "baidu_yunjiasu": "百度云加速",
+    "safedog": "安全狗",
+    "knownsec": "知道创宇 / 创宇盾",
+    "generic": "通用 WAF 特征",
+}
+
 BUILTIN_RULES = [
     WafRule(
         "cloudflare",
@@ -382,6 +406,289 @@ BUILTIN_RULES = [
 ]
 
 
+RULE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+BUILTIN_RULE_MAP = {rule.name: rule for rule in BUILTIN_RULES}
+RESERVED_RULE_NAMES = {"custom"}
+
+
+def _ruleTitle(rule):
+    return getattr(rule, "title", None) or DEFAULT_RULE_TITLES.get(rule.name, rule.name)
+
+
+def serializeWafRule(rule):
+    """WafRule → 可 JSON 序列化的字典"""
+    return {
+        "name": rule.name,
+        "title": _ruleTitle(rule),
+        "enabled": bool(getattr(rule, "enabled", True)),
+        "headers": [
+            {"name": name, "value": value, "score": int(score)}
+            for name, value, score in (getattr(rule, "headers", None) or [])
+        ],
+        "keywords": [
+            {"value": value, "score": int(score)}
+            for value, score in (getattr(rule, "keywords", None) or [])
+        ],
+        "status_codes": sorted(int(code) for code in (getattr(rule, "status_codes", None) or [])),
+        "threshold": getattr(rule, "threshold", None),
+    }
+
+
+def _ruleScore(value, label, default=2):
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError("%s分数必须是 1~20 的整数" % label)
+    try:
+        score = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s分数必须是 1~20 的整数" % label)
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError("%s分数必须是 1~20 的整数" % label)
+    if not 1 <= score <= 20:
+        raise ValueError("%s分数需在 1~20 之间" % label)
+    return score
+
+
+def normalizeWafRule(payload, base=None):
+    """
+    校验并规范化 WAF 指纹规则
+
+    Args:
+        payload: dict，待保存的规则（可只提交要修改的字段）
+        base: 已有规则的规范化 dict（编辑内置/自定义规则时用于补全未提交字段）
+    Returns:
+        dict: {"name","title","enabled","headers","keywords","status_codes","threshold"}
+    Raises:
+        ValueError: 校验失败（中文错误消息）
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("规则格式错误，必须是 JSON 对象")
+    if not isinstance(base, dict):
+        base = None
+
+    name = payload.get("name", base.get("name") if base else None)
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("规则名称必填")
+    name = name.strip()
+    if not RULE_NAME_RE.match(name):
+        raise ValueError("规则名称只能包含字母、数字、下划线、点和连字符，且以字母或数字开头（最长 64）")
+    if name.lower() in RESERVED_RULE_NAMES:
+        raise ValueError("规则名称 %s 为保留名称，请换一个" % name)
+    if base is not None and name != base.get("name"):
+        raise ValueError("不能修改已有规则的名称，请新建规则")
+
+    default_title = DEFAULT_RULE_TITLES.get(name, name)
+    title = payload.get("title", base.get("title") if base else default_title)
+    if title is None:
+        title = default_title
+    if not isinstance(title, str):
+        raise ValueError("规则显示名称必须是字符串")
+    title = title.strip()
+    if len(title) > 80:
+        raise ValueError("规则显示名称最长 80 个字符")
+    if not title:
+        title = default_title
+
+    enabled = payload.get("enabled", base.get("enabled", True) if base else True)
+    if isinstance(enabled, bool):
+        pass
+    elif enabled in (0, 1):
+        enabled = bool(enabled)
+    else:
+        raise ValueError("enabled 必须是布尔值")
+
+    # -------- headers --------
+    if "headers" in payload:
+        raw_headers = payload.get("headers")
+    elif base is not None:
+        raw_headers = base.get("headers", [])
+    else:
+        raw_headers = []
+    if raw_headers is None:
+        raw_headers = []
+    if not isinstance(raw_headers, list):
+        raise ValueError("headers 必须是数组")
+    if len(raw_headers) > 50:
+        raise ValueError("响应头信号最多 50 条")
+    headers = []
+    for index, item in enumerate(raw_headers, 1):
+        if not isinstance(item, dict):
+            raise ValueError("headers 第 %d 项格式错误，应为 {name, value?, score?}" % index)
+        header_name = item.get("name")
+        if not isinstance(header_name, str) or not header_name.strip():
+            raise ValueError("第 %d 个响应头信号缺少 name" % index)
+        header_name = header_name.strip().lower()
+        if len(header_name) > 128:
+            raise ValueError("响应头名称过长（第 %d 项）" % index)
+        header_value = item.get("value")
+        if header_value is None or header_value == "":
+            header_value = None
+        elif isinstance(header_value, (str, int, float)) and not isinstance(header_value, bool):
+            header_value = str(header_value).strip() or None
+            if header_value is not None and len(header_value) > 200:
+                raise ValueError("响应头匹配值过长（第 %d 项）" % index)
+        else:
+            raise ValueError("响应头 value 必须是字符串或 null（第 %d 项）" % index)
+        headers.append({
+            "name": header_name,
+            "value": header_value,
+            "score": _ruleScore(item.get("score"), "响应头", 2),
+        })
+
+    # -------- keywords --------
+    if "keywords" in payload:
+        raw_keywords = payload.get("keywords")
+    elif base is not None:
+        raw_keywords = base.get("keywords", [])
+    else:
+        raw_keywords = []
+    if raw_keywords is None:
+        raw_keywords = []
+    if not isinstance(raw_keywords, list):
+        raise ValueError("keywords 必须是数组")
+    if len(raw_keywords) > 100:
+        raise ValueError("关键词信号最多 100 条")
+    keywords = []
+    for index, item in enumerate(raw_keywords, 1):
+        if isinstance(item, str):
+            item = {"value": item, "score": 2}
+        if not isinstance(item, dict):
+            raise ValueError("keywords 第 %d 项格式错误，应为 {value, score?} 或字符串" % index)
+        keyword = item.get("value")
+        if not isinstance(keyword, str) or not keyword.strip():
+            raise ValueError("第 %d 个关键词信号缺少 value" % index)
+        keyword = keyword.strip()
+        if len(keyword) > 200:
+            raise ValueError("关键词过长（第 %d 项，最多 200 字符）" % index)
+        keywords.append({
+            "value": keyword,
+            "score": _ruleScore(item.get("score"), "关键词", 2),
+        })
+
+    # -------- status_codes --------
+    if "status_codes" in payload:
+        raw_status = payload.get("status_codes")
+    elif base is not None:
+        raw_status = base.get("status_codes", [])
+    else:
+        raw_status = []
+    if raw_status is None:
+        raw_status = []
+    elif isinstance(raw_status, str):
+        raw_status = [part.strip() for part in raw_status.split(",") if part.strip()]
+    if not isinstance(raw_status, list):
+        raise ValueError("status_codes 必须是整数数组")
+    if len(raw_status) > 30:
+        raise ValueError("状态码最多 30 个")
+    status_codes = set()
+    for item in raw_status:
+        if isinstance(item, bool):
+            raise ValueError("状态码必须是 100~599 的整数")
+        try:
+            code = int(item)
+        except (TypeError, ValueError):
+            raise ValueError("状态码必须是 100~599 的整数")
+        if isinstance(item, float) and not item.is_integer():
+            raise ValueError("状态码必须是 100~599 的整数")
+        if not 100 <= code <= 599:
+            raise ValueError("状态码需在 100~599 之间")
+        status_codes.add(code)
+
+    if not headers and not keywords:
+        raise ValueError("规则至少需要一个响应头或关键词信号（仅状态码无法独立命中）")
+
+    threshold = payload.get("threshold", base.get("threshold") if base else None)
+    if threshold == "" or threshold is None:
+        threshold = None
+    else:
+        if isinstance(threshold, bool):
+            raise ValueError("threshold 必须是 1~20 的整数或留空使用全局阈值")
+        try:
+            threshold = int(threshold)
+        except (TypeError, ValueError):
+            raise ValueError("threshold 必须是 1~20 的整数或留空使用全局阈值")
+        if not 1 <= threshold <= 20:
+            raise ValueError("threshold 需在 1~20 之间，或留空使用全局阈值")
+
+    return {
+        "name": name,
+        "title": title,
+        "enabled": enabled,
+        "headers": headers,
+        "keywords": keywords,
+        "status_codes": sorted(status_codes),
+        "threshold": threshold,
+    }
+
+
+def _overrideParts(override):
+    if not isinstance(override, dict):
+        return {}, []
+    builtin = override.get("builtin")
+    custom = override.get("custom")
+    return (builtin if isinstance(builtin, dict) else {},
+            custom if isinstance(custom, list) else [])
+
+
+def effectiveWafRuleEntries(override=None):
+    """
+    返回生效的 WAF 指纹条目列表（内置默认 + 内置覆盖 + 自定义规则）
+    每个条目含 builtin / overridden / source 元数据，用于前端与 MCP 展示
+    """
+    builtin_override, custom_rules = _overrideParts(override)
+    entries = []
+    for default_rule in BUILTIN_RULES:
+        base = serializeWafRule(default_rule)
+        overridden = False
+        raw = builtin_override.get(base["name"])
+        if isinstance(raw, dict):
+            try:
+                data = normalizeWafRule(dict(raw, name=base["name"]), base=base)
+                overridden = True
+            except ValueError:
+                data = base
+        else:
+            data = base
+        entry = dict(data)
+        entry.update({
+            "builtin": True,
+            "overridden": overridden,
+            "source": "builtin_override" if overridden else "builtin",
+        })
+        entries.append(entry)
+
+    seen = {entry["name"] for entry in entries}
+    for raw in custom_rules:
+        try:
+            data = normalizeWafRule(raw)
+        except ValueError:
+            continue
+        if data["name"] in seen:
+            continue
+        seen.add(data["name"])
+        entry = dict(data)
+        entry.update({"builtin": False, "overridden": False, "source": "custom"})
+        entries.append(entry)
+    return entries
+
+
+def buildWafRules(override=None):
+    """根据运行时覆盖构建 WafRule 对象列表（内置规则修改 + 自定义规则）"""
+    result = []
+    for entry in effectiveWafRuleEntries(override):
+        result.append(WafRule(
+            entry["name"],
+            headers=[(h["name"], h["value"], h["score"]) for h in entry["headers"]],
+            keywords=[(k["value"], k["score"]) for k in entry["keywords"]],
+            status_codes=entry["status_codes"],
+            title=entry["title"],
+            enabled=entry["enabled"],
+            threshold=entry["threshold"],
+        ))
+    return result
+
+
 class WafDetector(object):
     """WAF 检测器"""
 
@@ -430,8 +737,12 @@ class WafDetector(object):
 
         best = NO_WAF
         for rule in self.rules:
+            if not getattr(rule, "enabled", True):
+                continue
+            rule_threshold = getattr(rule, "threshold", None)
+            threshold = rule_threshold if rule_threshold is not None else self.threshold
             score, signals = rule.score(status, header_map, body_text)
-            if score >= self.threshold and score > best.score:
+            if score >= threshold and score > best.score:
                 best = WafResult(True, rule.name, score, ", ".join(signals))
 
         custom_score = 0

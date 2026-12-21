@@ -389,3 +389,198 @@ class TestMonitorStatic:
     def test_unknown_api_returns_404(self, client):
         resp = client.get("/dashboard/api/not-exist")
         assert resp.status_code == 404
+
+
+class TestWafFingerprintRules:
+    """WAF 指纹规则在线添加 / 修改 / 恢复默认"""
+
+    def test_requires_login(self, client):
+        assert client.get("/dashboard/api/waf/rules").status_code == 401
+        assert client.post("/dashboard/api/waf/rules",
+                           json={"name": "x", "keywords": ["x"]}).status_code == 401
+        assert client.delete("/dashboard/api/waf/rules/x").status_code == 401
+        assert client.post("/dashboard/api/waf/rules/reset").status_code == 401
+
+    def test_list_default_rules(self, client):
+        _login(client)
+        resp = client.get("/dashboard/api/waf/rules")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["code"] == 0
+        assert data["enabled"] is True
+        assert data["threshold"] == 2
+        rules = data["rules"]
+        counts = data["counts"]
+        assert counts["builtin"] == len(rules) >= 10
+        assert counts["overridden"] == 0
+        assert counts["custom"] == 0
+        assert counts["total"] == len(rules)
+        cloudflare = next(item for item in rules if item["name"] == "cloudflare")
+        assert cloudflare["title"] == "Cloudflare"
+        assert cloudflare["builtin"] is True
+        assert cloudflare["overridden"] is False
+        assert any(header["name"] == "cf-mitigated" for header in cloudflare["headers"])
+
+    def test_add_modify_delete_custom_rule(self, client, mocks):
+        _login(client)
+        payload = {
+            "name": "acme_waf",
+            "title": "Acme WAF",
+            "headers": [
+                {"name": "X-Acme-WAF", "value": "blocked", "score": 3},
+                {"name": "x-acme-*", "value": "", "score": 1},
+            ],
+            "keywords": [{"value": "请求被拦截", "score": 2}],
+            "status_codes": [403],
+            "threshold": 2,
+        }
+        resp = client.post("/dashboard/api/waf/rules", json=payload)
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["saved"] == "acme_waf"
+        assert data["counts"]["custom"] == 1
+        rule = data["rule"]
+        assert rule["name"] == "acme_waf"
+        assert rule["builtin"] is False
+        assert rule["source"] == "custom"
+        assert rule["enabled"] is True
+        assert rule["threshold"] == 2
+        assert rule["headers"] == [
+            {"name": "x-acme-waf", "value": "blocked", "score": 3},
+            {"name": "x-acme-*", "value": None, "score": 1},
+        ]
+        assert rule["keywords"] == [{"value": "请求被拦截", "score": 2}]
+
+        # 工作台配置摘要同步反映指纹数量
+        mocks["getAll"].return_value = []
+        overview = client.get("/dashboard/api/overview").get_json()
+        assert overview["config"]["waf"]["fingerprints"]["custom"] == 1
+
+        # 部分修改：只提交 enabled，其余字段沿用已有规则
+        resp = client.post("/dashboard/api/waf/rules", json={"name": "acme_waf", "enabled": False})
+        assert resp.status_code == 200
+        data = resp.get_json()
+        rule = data["rule"]
+        assert rule["enabled"] is False
+        assert rule["headers"] == payload_headers_expected()
+        assert data["counts"]["custom"] == 1
+
+        # 修改关键词与状态码
+        resp = client.post("/dashboard/api/waf/rules", json={
+            "name": "acme_waf",
+            "keywords": [{"value": "new block", "score": 5}],
+            "status_codes": [],
+        })
+        assert resp.status_code == 200
+        rule = resp.get_json()["rule"]
+        assert rule["keywords"] == [{"value": "new block", "score": 5}]
+        assert rule["status_codes"] == []
+        assert rule["enabled"] is False
+        assert rule["headers"] == payload_headers_expected()
+
+        # 删除自定义规则
+        resp = client.delete("/dashboard/api/waf/rules/acme_waf")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["deleted"] is True
+        assert data["restored"] is False
+        assert data["counts"]["custom"] == 0
+        assert all(item["name"] != "acme_waf" for item in data["rules"])
+        assert client.delete("/dashboard/api/waf/rules/acme_waf").status_code == 400
+
+    def test_modify_builtin_and_restore_default(self, client):
+        _login(client)
+        baseline = next(
+            item for item in client.get("/dashboard/api/waf/rules").get_json()["rules"]
+            if item["name"] == "cloudflare"
+        )
+
+        resp = client.post("/dashboard/api/waf/rules",
+                           json={"name": "cloudflare", "enabled": False})
+        assert resp.status_code == 200
+        data = resp.get_json()
+        rule = data["rule"]
+        assert rule["builtin"] is True
+        assert rule["overridden"] is True
+        assert rule["enabled"] is False
+        assert data["counts"]["overridden"] == 1
+        assert data["counts"]["builtin"] == len([r for r in data["rules"] if r["builtin"]])
+        assert rule["headers"] == baseline["headers"]
+        assert rule["keywords"] == baseline["keywords"]
+
+        resp = client.post("/dashboard/api/waf/rules", json={
+            "name": "cloudflare",
+            "keywords": [{"value": "custom challenge", "score": 3}],
+            "threshold": 4,
+        })
+        assert resp.status_code == 200
+        rule = resp.get_json()["rule"]
+        assert rule["overridden"] is True
+        assert rule["enabled"] is False
+        assert rule["threshold"] == 4
+        assert rule["keywords"] == [{"value": "custom challenge", "score": 3}]
+        assert rule["headers"] == baseline["headers"]
+
+        # 恢复内置默认
+        resp = client.delete("/dashboard/api/waf/rules/cloudflare")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["restored"] is True
+        assert data["deleted"] is False
+        assert data["counts"]["overridden"] == 0
+        restored = next(item for item in data["rules"] if item["name"] == "cloudflare")
+        assert restored["overridden"] is False
+        assert restored["enabled"] is True
+        assert restored["threshold"] is None
+        assert restored["keywords"] == baseline["keywords"]
+        assert client.delete("/dashboard/api/waf/rules/cloudflare").status_code == 400
+
+    def test_reset_all_runtime_rules(self, client):
+        _login(client)
+        assert client.post("/dashboard/api/waf/rules", json={
+            "name": "acme_waf", "headers": [{"name": "x-acme", "score": 2}],
+        }).status_code == 200
+        assert client.post("/dashboard/api/waf/rules", json={
+            "name": "cloudflare", "enabled": False,
+        }).status_code == 200
+
+        resp = client.post("/dashboard/api/waf/rules/reset")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["counts"]["custom"] == 0
+        assert data["counts"]["overridden"] == 0
+        assert all(item["name"] != "acme_waf" for item in data["rules"])
+        cloudflare = next(item for item in data["rules"] if item["name"] == "cloudflare")
+        assert cloudflare["enabled"] is True
+        assert cloudflare["overridden"] is False
+        assert next(r for r in data["rules"] if r["name"] == "cloudflare")["title"] == "Cloudflare"
+
+    def test_invalid_payloads_rejected(self, client):
+        _login(client)
+        cases = [
+            ({"name": "acme", "keywords": []}, "至少需要"),
+            ({"name": "bad name", "keywords": ["x"]}, "规则名称"),
+            ({"name": "custom", "keywords": ["x"]}, "保留名称"),
+            ({"name": "acme", "keywords": ["x"], "threshold": 99}, "1~20"),
+            ({"name": "acme", "headers": [{"name": "x-a", "score": 0}]}, "1~20"),
+            ({"name": "acme", "keywords": ["x"], "status_codes": [99]}, "100~599"),
+            ({"name": "acme", "keywords": "not-a-list"}, "必须是数组"),
+            ({}, "规则名称必填"),
+            ("not-an-object", "规则格式错误"),
+        ]
+        for payload, fragment in cases:
+            resp = client.post("/dashboard/api/waf/rules", json=payload)
+            assert resp.status_code == 400, (payload, resp.get_json())
+            assert fragment in resp.get_json()["src"], (payload, resp.get_json())
+
+        data = client.get("/dashboard/api/waf/rules").get_json()
+        assert data["counts"]["custom"] == 0
+        assert data["counts"]["overridden"] == 0
+        assert all(item["name"] != "acme" for item in data["rules"])
+
+
+def payload_headers_expected():
+    return [
+        {"name": "x-acme-waf", "value": "blocked", "score": 3},
+        {"name": "x-acme-*", "value": None, "score": 1},
+    ]

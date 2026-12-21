@@ -5,7 +5,7 @@
   <p>
     <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
     <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
-    <img src="https://img.shields.io/badge/tests-700%20passed-brightgreen.svg" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-747%20passed-brightgreen.svg" alt="Tests" />
   </p>
 </div>
 
@@ -29,12 +29,13 @@
 | 机场节点接入 | 支持 sing-box JSON、Clash YAML、base64 节点列表、ss/vmess/trojan/vless/hysteria2 等分享链接，自动生成配置并守护 sing-box 进程 |
 | 自动采集 | 每 5 分钟同步机场节点并采集 HTTPS/SOCKS5 免费源，插件式扩展 |
 | 自动校验 | 每 2 分钟校验代理可用性，支持 HTTP/HTTPS/SOCKS4/SOCKS5；失效自动剔除，低于阈值自动补采 |
+| WAF 指纹管理 | 15 条内置 WAF 指纹；工作台/MCP 可在线新增、修改、停用指纹或覆盖内置规则并恢复默认，网关约 2 秒内热生效 |
 | 策略化 API | `random` 随机、`round_robin` 轮询、`weighted` 按成功率加权；支持协议/来源/HTTPS 过滤 |
 | 稳定代理网关 | 客户端固定配置一次 `host:port` 即可；WAF 拦截自动换代理重试；支持 SOCKS/TLS 加密代理上游 |
 | 多级代理链 | 客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数可固定或随机；**逐级切换**：每级可独立配置策略与来源 |
 | 匿名化 | 机场节点优先作为第一级出口；转发时剥离 `X-Forwarded-For`、`Via` 等请求头 |
 | 监控工作台 | 代理池/网关/WAF 实时指标、趋势图、在线切换策略、代理列表管理 |
-| MCP 服务 | 内置 MCP 服务端（stdio + Streamable HTTP），供 Claude/Cursor/DSH 等 AI 客户端查询代理、切换策略、在线配置与经代理发起请求 |
+| MCP 服务 | 内置 MCP 服务端（stdio + Streamable HTTP），供 Claude/Cursor/DSH 等 AI 客户端查询代理、切换策略、在线配置 WAF 指纹与经代理发起请求 |
 | 多存储后端 | Redis / SSDB 可选；监控指标使用 SQLite |
 
 ## 架构
@@ -276,10 +277,10 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 
 ## MCP 服务
 
-代理池内置 MCP（Model Context Protocol）服务端，AI 客户端可直接使用 12 个工具、2 个资源和 1 个提示模板：
+代理池内置 MCP（Model Context Protocol）服务端，AI 客户端可直接使用 15 个工具、2 个资源和 1 个提示模板：
 
 - **传输**：`stdio`（`python proxyPool.py mcp`）或 `Streamable HTTP`（API 服务上的 `http://127.0.0.1:5010/mcp`，也可 `python proxyPool.py mcp --transport http --port 5012` 独立启动）；
-- **工具**：`pool_status`、`pool_count`、`pool_list`、`proxy_get`、`proxy_delete`、`strategy_get`、`strategy_set`、`config_get`、`config_update`、`config_reset`、`chain_stats`、`fetch_url`；
+- **工具**：`pool_status`、`pool_count`、`pool_list`、`proxy_get`、`proxy_delete`、`strategy_get`、`strategy_set`、`config_get`、`config_update`、`config_reset`、`chain_stats`、`fetch_url`、`waf_rules_list`、`waf_rule_save`、`waf_rule_delete`；
 - **配置**：`MCP_ENABLED`、`MCP_AUTH_TOKEN`（HTTP Bearer 鉴权）、`MCP_FETCH_TIMEOUT`、`MCP_FETCH_MAX_BYTES`；
 - **安全**：订阅地址在 MCP 输出中脱敏；HTTP 端点默认仅本机访问，对外暴露请设置 `MCP_AUTH_TOKEN`。
 
@@ -305,6 +306,7 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 - 代理池概览与趋势：总数、协议/来源/地区分布、健康度；
 - 代理列表：搜索、协议/来源/状态筛选、分页、删除；
 - 网关与 WAF 指标：请求量、成功率、延迟、WAF 事件；
+- **WAF 指纹管理**：内置 15 条 WAF 指纹，可在线新增/修改自定义指纹、启用/停用、覆盖内置指纹或恢复默认；支持响应头/关键词分值、状态码、规则阈值，保存后网关约 2 秒内热生效；
 - **代理链统计**：链路请求、多级占比、平均级数、级数分布、Top 链路、第一级使用情况；
 - **在线配置**：机场节点（启用、订阅地址、最大节点数）与多级代理链（启用、级数、逐级策略/来源）可直接在工作台表单中保存生效，无需改 `setting.py`；
 - 在线切换策略；SSE 实时推送；
@@ -388,7 +390,7 @@ pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
 pytest                             # 全部测试
 ```
 
-当前测试规模：**700 个用例通过**（单元 + API）。
+当前测试规模：**747 个用例通过**（单元 + API）。
 
 ## 常见问题
 
