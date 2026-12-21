@@ -14,6 +14,9 @@
 | `/delete` | GET | 删除指定代理 | `?proxy=host:port` |
 | `/strategies` | GET | 返回支持的代理更换方式 | 无 |
 | `/gateway` | GET | 返回网关配置信息 | 无 |
+| `/mcp` | POST / GET / DELETE | MCP Streamable HTTP 端点（JSON-RPC 2.0；`initialize` 后使用 `Mcp-Session-Id` 会话；GET 返回 405，DELETE 结束会话） | 见 [MCP 服务](mcp.md) |
+
+> AI Agent 推荐使用 MCP 接入：`python proxyPool.py mcp`（stdio）或 `http://127.0.0.1:5010/mcp`（Streamable HTTP），工具列表与客户端配置示例见 [MCP 服务](mcp.md)。
 
 ## 代理更换方式
 

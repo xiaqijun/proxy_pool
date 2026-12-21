@@ -44,7 +44,9 @@ def clean_env():
                 "AIRPORT_SINGBOX_PATH", "AIRPORT_SINGBOX_VERSION",
                 "AIRPORT_CONFIG_PATH", "AIRPORT_BASE_PORT",
                 "AIRPORT_MAX_NODES", "AIRPORT_REFRESH_HOURS",
-                "AIRPORT_START_TIMEOUT", "AIRPORT_LOG_PATH"]
+                "AIRPORT_START_TIMEOUT", "AIRPORT_LOG_PATH",
+                "MCP_ENABLED", "MCP_AUTH_TOKEN", "MCP_FETCH_TIMEOUT",
+                "MCP_FETCH_MAX_BYTES"]
     saved = {k: os.environ.get(k) for k in env_keys}
     for k in env_keys:
         os.environ.pop(k, None)
@@ -388,3 +390,31 @@ class TestAirportAndChainConfig:
 
         store.clearRuntimeConfig()
         assert conf.gatewayChainMax == 4
+
+
+class TestMcpConfig:
+
+    def test_defaults(self):
+        conf = ConfigHandler()
+        assert conf.mcpEnabled is True
+        assert conf.mcpAuthToken == ""
+        assert conf.mcpFetchTimeout == 30.0
+        assert conf.mcpFetchMaxBytes == 65536
+
+    def test_env_override(self):
+        os.environ["MCP_ENABLED"] = "false"
+        os.environ["MCP_AUTH_TOKEN"] = "secret-token"
+        os.environ["MCP_FETCH_TIMEOUT"] = "12.5"
+        os.environ["MCP_FETCH_MAX_BYTES"] = "4096"
+        conf = ConfigHandler()
+        assert conf.mcpEnabled is False
+        assert conf.mcpAuthToken == "secret-token"
+        assert conf.mcpFetchTimeout == 12.5
+        assert conf.mcpFetchMaxBytes == 4096
+
+    def test_invalid_numbers_fall_back(self):
+        os.environ["MCP_FETCH_TIMEOUT"] = "bad"
+        os.environ["MCP_FETCH_MAX_BYTES"] = "bad"
+        conf = ConfigHandler()
+        assert conf.mcpFetchTimeout == 30.0
+        assert conf.mcpFetchMaxBytes == 65536

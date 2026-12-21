@@ -232,6 +232,22 @@ MONITOR_RETENTION_DAYS = 7
 # SSE 不可用或断线时，前端回退轮询的间隔（秒）
 MONITOR_REFRESH_SECONDS = 5
 
+# ############# MCP server config #################
+# MCP（Model Context Protocol）服务端：
+#   - stdio：python proxyPool.py mcp（本地 AI 客户端直接启动）
+#   - Streamable HTTP：随 API 服务挂载在 http://HOST:PORT/mcp
+#     也可独立启动 python proxyPool.py mcp --transport http --port 5012
+MCP_ENABLED = True
+
+# HTTP 端点的 Bearer 访问令牌；为空表示不校验（建议仅监听本机/内网）。
+# 客户端请求头：Authorization: Bearer <MCP_AUTH_TOKEN>
+MCP_AUTH_TOKEN = ""
+
+# fetch_url 工具默认超时（秒）与响应体最大读取字节数
+MCP_FETCH_TIMEOUT = 30
+
+MCP_FETCH_MAX_BYTES = 65536
+
 # ############# scheduler config #################
 
 # Set the timezone for the scheduler forcely (optional)

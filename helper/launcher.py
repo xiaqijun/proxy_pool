@@ -107,6 +107,13 @@ def __showConfigure():
             log.warning("Monitor dashboard uses the default password; "
                         "set MONITOR_AUTH_PASSWORD before exposing it")
 
+    if conf.mcpEnabled:
+        log.info("ProxyPool configure MCP: http://HOST:PORT/mcp (stdio: python proxyPool.py mcp, auth=%s)" % (
+            "on" if conf.mcpAuthToken else "off",
+        ))
+        if not conf.mcpAuthToken:
+            log.warning("MCP HTTP endpoint has no MCP_AUTH_TOKEN; keep it on localhost or set a token")
+
 
 def __checkStrategy():
     """检查代理选择策略配置是否合法"""

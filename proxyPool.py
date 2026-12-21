@@ -119,5 +119,22 @@ def airport(install_flag, sync_flag, check_flag, singbox_version):
         click.echo("错误信息: %s" % status["error"])
 
 
+@cli.command(name="mcp")
+@click.option("--transport", "transport", type=click.Choice(["stdio", "http"]), default="stdio",
+              show_default=True, help="stdio：标准输入输出（本地 AI 客户端）；http：Streamable HTTP")
+@click.option("--host", default="127.0.0.1", show_default=True, help="HTTP 监听地址（http 传输）")
+@click.option("--port", type=int, default=5012, show_default=True, help="HTTP 监听端口（http 传输）")
+def mcp(transport, host, port):
+    """ 启动 MCP 服务（stdio / Streamable HTTP） """
+    if transport == "stdio":
+        # stdio 模式 stdout 只能输出 JSON-RPC 协议消息，不能打印横幅或日志
+        from mcpServer.stdioTransport import runStdio
+        runStdio()
+        return
+    click.echo(BANNER)
+    from mcpServer.httpTransport import runHttp
+    runHttp(host=host, port=port)
+
+
 if __name__ == '__main__':
     cli()

@@ -441,3 +441,27 @@ class ConfigHandler(withMetaclass(Singleton)):
     def monitorRefreshSeconds(self):
         return int(os.getenv("MONITOR_REFRESH_SECONDS", setting.MONITOR_REFRESH_SECONDS))
 
+    # ############# MCP config #################
+
+    @LazyProperty
+    def mcpEnabled(self):
+        return _asBool(os.getenv("MCP_ENABLED", setting.MCP_ENABLED))
+
+    @LazyProperty
+    def mcpAuthToken(self):
+        return os.getenv("MCP_AUTH_TOKEN", setting.MCP_AUTH_TOKEN)
+
+    @LazyProperty
+    def mcpFetchTimeout(self):
+        try:
+            return max(float(os.getenv("MCP_FETCH_TIMEOUT", setting.MCP_FETCH_TIMEOUT)), 1.0)
+        except (TypeError, ValueError):
+            return 30.0
+
+    @LazyProperty
+    def mcpFetchMaxBytes(self):
+        try:
+            return max(int(os.getenv("MCP_FETCH_MAX_BYTES", setting.MCP_FETCH_MAX_BYTES)), 256)
+        except (TypeError, ValueError):
+            return 65536
+

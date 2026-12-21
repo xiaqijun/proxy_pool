@@ -316,6 +316,34 @@ MONITOR_AUTH_PASSWORD = "change-me"
 
 - 默认值：`5`
 
+## MCP 服务
+
+MCP（Model Context Protocol）服务端让 AI 客户端直接查询/管理代理池、切换策略、在线配置和经代理发起请求。详细说明见 [MCP 服务](mcp.md)。
+
+### `MCP_ENABLED`
+
+是否在 API 服务上挂载 Streamable HTTP 端点 `/mcp`。关闭后该端点返回 404；`python proxyPool.py mcp` 的 stdio 模式不依赖此开关。
+
+- 默认值：`True`
+
+### `MCP_AUTH_TOKEN`
+
+MCP HTTP 端点的 Bearer 访问令牌。非空时客户端必须发送 `Authorization: Bearer <token>`；为空不校验（建议仅本机或内网使用）。
+
+- 默认值：`""`
+
+### `MCP_FETCH_TIMEOUT`
+
+MCP `fetch_url` 工具发起请求的默认超时时间，单位秒（工具参数 `timeout` 可覆盖，范围 1~120）。
+
+- 默认值：`30`
+
+### `MCP_FETCH_MAX_BYTES`
+
+MCP `fetch_url` 工具默认最多读取的响应体字节数（工具参数 `max_bytes` 可覆盖）。超出会截断并返回 `truncated: true`。
+
+- 默认值：`65536`
+
 ## 数据库配置
 
 ### `DB_CONN`

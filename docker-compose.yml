@@ -27,6 +27,9 @@ services:
       MONITOR_AUTH_USER: "admin"
       MONITOR_AUTH_PASSWORD: "change-me"
       MONITOR_DB_PATH: "data/monitor.db"
+      # MCP 服务：HTTP 端点 /mcp（stdio 用 python proxyPool.py mcp）
+      MCP_ENABLED: "true"
+      # 暴露到公网时设置：MCP_AUTH_TOKEN: "change-me-mcp-token"
   proxy_redis:
     image: "redis"
     container_name: proxy_redis

@@ -77,7 +77,15 @@ Redis/SSDB 持久化存储，支持集群部署，数据不丢失。
 
 ### :material-view-dashboard: 监控工作台
 
-独立 React 工作台，SSE 实时推送代理池、网关、WAF 指标和趋势，支持在线策略切换。
+独立 React 工作台，SSE 实时推送代理池、网关、WAF 指标和趋势，支持在线策略切换与在线配置。
+
+</div>
+
+<div class="tx-feature" markdown>
+
+### :material-robot-outline: MCP 服务
+
+内置 MCP（Model Context Protocol）服务端，支持 stdio 与 Streamable HTTP，提供 12 个工具，AI Agent 可直接查询/管理代理池、切换策略并在线配置。
 
 </div>
 

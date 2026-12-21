@@ -68,6 +68,14 @@
     - `/dashboard/api/proxies` 新增 `protocol` 筛选与返回 `protocols` 列表；保留 `https` 兼容筛选
     - 工作台概览卡片改为「协议分布」（按实际协议统计），代理列表「协议」列显示 socks4/socks5/http/https 并新增「HTTPS 支持」列，筛选改为实际协议筛选
     - 补充 API 测试并重新构建前端静态资源
+20. **新增 MCP 服务端（Model Context Protocol）**; (2026-12-21)
+    - 新增 `mcpServer/`：零新增依赖、JSON-RPC 2.0 的 MCP 服务端，支持协议版本 `2025-06-18` / `2025-03-26` / `2024-11-05`
+    - 传输：stdio（`python proxyPool.py mcp`，stdout 仅协议消息）；Streamable HTTP 端点 `/mcp` 挂载到 API 服务（`POST/GET/DELETE`，`Mcp-Session-Id` 会话、2MB 限制），也可 `python proxyPool.py mcp --transport http [--host --port]` 独立启动（`/health`）
+    - 12 个工具：`pool_status`、`pool_count`、`pool_list`、`proxy_get`、`proxy_delete`、`strategy_get`、`strategy_set`、`config_get`、`config_update`、`config_reset`、`chain_stats`、`fetch_url`
+    - 2 个资源（`proxy-pool://status`、`proxy-pool://config`）与 1 个提示（`proxy_pool_health_check`）；工具返回 `content` + `structuredContent`
+    - 复用 `ProxyHandler`、`MonitorStore` 与工作台运行时配置/策略接口；配置输出中订阅地址脱敏；`fetch_url` 优先网关（重试/WAF/多级链），不可用时回退池内直连代理
+    - HTTP 鉴权 `MCP_AUTH_TOKEN`（Bearer）、Origin 仅允许 localhost；新增 `MCP_ENABLED`、`MCP_FETCH_TIMEOUT`、`MCP_FETCH_MAX_BYTES` 配置
+    - 新增 `tests/unit/test_mcp_server.py` 与 `tests/api/test_mcp_api.py`（总计 700 用例通过）；新增 `docs/mcp.md` 与客户端配置示例
 
 ## 2.6.0 (2026-10-26)
 

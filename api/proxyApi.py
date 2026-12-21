@@ -33,11 +33,13 @@ from helper.strategy import (
 from handler.proxyHandler import ProxyHandler
 from handler.configHandler import ConfigHandler
 from monitor.monitorApi import initMonitorApp
+from mcpServer.httpTransport import initMcpApp
 
 app = Flask(__name__)
 conf = ConfigHandler()
 proxy_handler = ProxyHandler()
 initMonitorApp(app, proxy_handler)
+initMcpApp(app, proxy_handler)
 
 
 class JsonResponse(Response):
@@ -61,6 +63,8 @@ api_list = [
     {"url": "/strategies", "params": "", "desc": "list supported proxy selection strategies"},
     {"url": "/gateway", "params": "", "desc": "show gateway and WAF config"},
     {"url": "/dashboard/", "params": "requires login", "desc": "monitoring dashboard"},
+    {"url": "/mcp", "params": "JSON-RPC 2.0 / MCP Streamable HTTP（或 `python proxyPool.py mcp` 使用 stdio）",
+     "desc": "MCP server for AI agents (tools/resources/prompts)"},
     # 'refresh': 'refresh proxy pool',
 ]
 
@@ -137,7 +141,7 @@ def _defaultStrategy():
 
 @app.route('/')
 def index():
-    return {'url': api_list, 'dashboard': '/dashboard/'}
+    return {'url': api_list, 'dashboard': '/dashboard/', 'mcp': '/mcp'}
 
 
 @app.route('/get/')

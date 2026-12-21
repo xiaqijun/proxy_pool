@@ -5,7 +5,7 @@
   <p>
     <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
     <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
-    <img src="https://img.shields.io/badge/tests-649%20passed-brightgreen.svg" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-700%20passed-brightgreen.svg" alt="Tests" />
   </p>
 </div>
 
@@ -17,7 +17,7 @@
 
 - 通过 [sing-box](https://sing-box.sagernet.org/) 把机场订阅节点转换成本地 socks5 出口，自动纳入代理池；
 - 同时采集公开的 **HTTPS / SOCKS5** 代理源作为补充，自动校验、去重、淘汰失效代理；
-- 对外提供**策略化 API**、**稳定代理网关**（WAF 自动换代理、多级代理链、逐级切换）、**监控工作台**和 **CLI**；
+- 对外提供**策略化 API**、**稳定代理网关**（WAF 自动换代理、多级代理链、逐级切换）、**监控工作台**、**MCP 服务**（AI Agent 接入）和 **CLI**；
 - 网关支持把机场节点与免费代理组合成多级链路（客户端 -> 代理1 -> 代理2 -> 目标），并剥离匿名化请求头，提高访问隐匿性。
 
 > 纯 HTTP 免费代理源已移除，仅保留 HTTPS / SOCKS5 相关源。
@@ -34,6 +34,7 @@
 | 多级代理链 | 客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数可固定或随机；**逐级切换**：每级可独立配置策略与来源 |
 | 匿名化 | 机场节点优先作为第一级出口；转发时剥离 `X-Forwarded-For`、`Via` 等请求头 |
 | 监控工作台 | 代理池/网关/WAF 实时指标、趋势图、在线切换策略、代理列表管理 |
+| MCP 服务 | 内置 MCP 服务端（stdio + Streamable HTTP），供 Claude/Cursor/DSH 等 AI 客户端查询代理、切换策略、在线配置与经代理发起请求 |
 | 多存储后端 | Redis / SSDB 可选；监控指标使用 SQLite |
 
 ## 架构
@@ -122,6 +123,7 @@ python proxyPool.py all
 - API：`http://127.0.0.1:5010/get`
 - 网关：`http://127.0.0.1:5011`（当作 HTTP 代理使用）
 - 工作台：`http://127.0.0.1:5010/dashboard/`（默认账号 `admin` / `change-me`，请务必修改）
+- MCP：stdio 用 `python proxyPool.py mcp`；Streamable HTTP 端点为 `http://127.0.0.1:5010/mcp`（详见 [MCP 服务](docs/mcp.md)）
 
 ### 5. 验证
 
@@ -147,6 +149,7 @@ curl -x http://127.0.0.1:5011 https://httpbin.org/ip
 | `/delete/` | 删除指定代理 | `?proxy=host:port` |
 | `/strategies/` | 列出支持的更换策略 | - |
 | `/gateway/` | 查看网关与多级代理配置 | - |
+| `/mcp` | MCP Streamable HTTP 端点（JSON-RPC 2.0，POST/GET/DELETE） | 见 [MCP 服务](docs/mcp.md) |
 
 ```bash
 # 按协议 / 来源 / 策略组合过滤
@@ -271,6 +274,30 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 - 多级链路：每级还可通过 `GATEWAY_CHAIN_HOP_STRATEGIES` 单独配置；
 - 监控工作台支持在线切换，立即对 API 与网关生效。
 
+## MCP 服务
+
+代理池内置 MCP（Model Context Protocol）服务端，AI 客户端可直接使用 12 个工具、2 个资源和 1 个提示模板：
+
+- **传输**：`stdio`（`python proxyPool.py mcp`）或 `Streamable HTTP`（API 服务上的 `http://127.0.0.1:5010/mcp`，也可 `python proxyPool.py mcp --transport http --port 5012` 独立启动）；
+- **工具**：`pool_status`、`pool_count`、`pool_list`、`proxy_get`、`proxy_delete`、`strategy_get`、`strategy_set`、`config_get`、`config_update`、`config_reset`、`chain_stats`、`fetch_url`；
+- **配置**：`MCP_ENABLED`、`MCP_AUTH_TOKEN`（HTTP Bearer 鉴权）、`MCP_FETCH_TIMEOUT`、`MCP_FETCH_MAX_BYTES`；
+- **安全**：订阅地址在 MCP 输出中脱敏；HTTP 端点默认仅本机访问，对外暴露请设置 `MCP_AUTH_TOKEN`。
+
+客户端配置示例（以 Claude Desktop / Cursor 的 stdio 配置为例）：
+
+```json
+{
+  "mcpServers": {
+    "proxy-pool": {
+      "command": "python",
+      "args": ["E:\\github\\proxy_pool\\proxyPool.py", "mcp"]
+    }
+  }
+}
+```
+
+完整的传输说明、HTTP 会话/鉴权、工具参数与 curl 示例见 [MCP 服务文档](docs/mcp.md)。
+
 ## 监控工作台
 
 启动 `server` 后访问 `http://HOST:PORT/dashboard/`：
@@ -301,6 +328,7 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 | 机场节点 | `AIRPORT_ENABLED`、`AIRPORT_SUBSCRIPTION_URL`、`AIRPORT_SUBSCRIPTION_FILE`、`AIRPORT_SINGBOX_PATH`、`AIRPORT_BASE_PORT`、`AIRPORT_MAX_NODES`、`AIRPORT_REFRESH_HOURS` 等 |
 | WAF | `WAF_DETECT_ENABLED`、`WAF_SCORE_THRESHOLD`、`WAF_CUSTOM_HEADERS`、`WAF_CUSTOM_KEYWORDS`、`WAF_CUSTOM_STATUS` |
 | 监控 | `MONITOR_ENABLED`、`MONITOR_DB_PATH`、`MONITOR_AUTH_USER`、`MONITOR_AUTH_PASSWORD`、`MONITOR_RETENTION_DAYS` |
+| MCP | `MCP_ENABLED`、`MCP_AUTH_TOKEN`、`MCP_FETCH_TIMEOUT`、`MCP_FETCH_MAX_BYTES` |
 | 调度 | `TIMEZONE` |
 
 完整说明见 [配置参考](docs/configuration.md)。
@@ -342,6 +370,7 @@ python proxyPool.py gateway
 ├── handler/          # 配置、日志、代理 CRUD
 ├── helper/           # 调度、校验、策略、采集入口、WAF 检测
 ├── monitor/          # 监控 SQLite 与接口
+├── mcpServer/        # MCP 服务端（JSON-RPC 分发、工具/资源/提示、stdio/HTTP 传输）
 ├── tests/            # 单元/API/集成测试
 ├── docs/             # MkDocs 文档
 ├── tools/            # 可选工具目录（sing-box，已 gitignore）
@@ -359,7 +388,7 @@ pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
 pytest                             # 全部测试
 ```
 
-当前测试规模：**649 个用例通过**（单元 + API）。
+当前测试规模：**700 个用例通过**（单元 + API）。
 
 ## 常见问题
 
@@ -384,6 +413,7 @@ pytest                             # 全部测试
 | [稳定代理网关](docs/gateway.md) | 网关与多级代理链 |
 | [机场节点与多级代理](docs/airport.md) | 机场订阅与逐级切换 |
 | [监控工作台](docs/dashboard.md) | 指标、趋势与在线策略 |
+| [MCP 服务](docs/mcp.md) | AI Agent 接入、传输方式与工具列表 |
 | [Docker 部署](docs/docker.md) | 容器化部署 |
 | [托管部署](docs/deployment.md) | VPS、PaaS、HTTPS 部署 |
 | [扩展代理源](docs/extending/fetcher.md) | 自定义采集源 |
