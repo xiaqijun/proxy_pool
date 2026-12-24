@@ -256,6 +256,7 @@ def getGateway():
         "retry": conf.gatewayRetry,
         "connect_timeout": conf.gatewayConnectTimeout,
         "header_timeout": conf.gatewayHeaderTimeout,
+        "allow_local_upstream": conf.gatewayAllowLocalUpstream,
         "auto_correct": {
             "enabled": conf.gatewayAutoCorrect,
             "failure_threshold": conf.gatewayHealthFailureThreshold,

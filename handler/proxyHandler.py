@@ -15,6 +15,7 @@
 __author__ = 'JHao'
 
 from helper.proxy import Proxy, normalizeProtocol
+from helper.address import isLocalProxyAddress
 from helper.strategy import STRATEGY_RANDOM, StrategyManager, normalizeStrategy
 from db.dbClient import DbClient
 from handler.configHandler import ConfigHandler
@@ -29,7 +30,7 @@ class ProxyHandler(object):
         self.db.changeTable(self.conf.tableName)
 
     def get(self, https=False, strategy=None, key=None, exclude=None, protocol=None,
-            source=None):
+            source=None, exclude_local=False):
         """
         return a proxy
 
@@ -43,6 +44,7 @@ class ProxyHandler(object):
             exclude: 需要排除的代理地址集合
             protocol: 按上游协议过滤（http/https/socks4/socks5），None 表示不过滤
             source: 按代理来源过滤（子串匹配，不区分大小写，如 "airport"）
+            exclude_local: 是否排除本机/回环地址（127.0.0.1、::1、localhost 等）
         Returns:
             Proxy 或 None
         """
@@ -51,13 +53,15 @@ class ProxyHandler(object):
         normalized_source = str(source).strip() if source else None
 
         # 随机策略且无需排除/协议/来源过滤时，复用 DbClient.get，避免读取整个代理池
-        if not exclude and normalized_protocol is None and not normalized_source and (
+        if not exclude and not exclude_local and normalized_protocol is None and not normalized_source and (
                 normalized_strategy == STRATEGY_RANDOM
                 or (normalized_strategy is None and not strategy)):
             proxy = self.db.get(https)
             return Proxy.createFromJson(proxy) if proxy else None
 
         proxies = self.getAll(https, protocol=normalized_protocol, source=normalized_source)
+        if exclude_local:
+            proxies = [item for item in proxies if not isLocalProxyAddress(item.proxy)]
         if exclude:
             excluded = set(exclude)
             proxies = [item for item in proxies if item.proxy not in excluded]

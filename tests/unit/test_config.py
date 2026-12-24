@@ -29,7 +29,8 @@ def clean_env():
                 "GATEWAY_RETRY", "GATEWAY_CONNECT_TIMEOUT",
                 "GATEWAY_HEADER_TIMEOUT", "GATEWAY_AUTO_CORRECT",
                 "GATEWAY_HEALTH_FAILURE_THRESHOLD", "GATEWAY_HEALTH_COOLDOWN",
-                "GATEWAY_HEALTH_MAX_COOLDOWN", "WAF_DETECT_ENABLED",
+                "GATEWAY_HEALTH_MAX_COOLDOWN", "GATEWAY_ALLOW_LOCAL_UPSTREAM",
+                "WAF_DETECT_ENABLED",
                 "WAF_SCORE_THRESHOLD", "WAF_BODY_PREFIX_SIZE",
                 "WAF_BODY_READ_TIMEOUT", "WAF_MAX_REPLAY_BODY",
                 "WAF_CUSTOM_HEADERS", "WAF_CUSTOM_KEYWORDS",
@@ -457,6 +458,7 @@ class TestGatewayAutoCorrectConfig:
         assert conf.gatewayHealthFailureThreshold == 2
         assert conf.gatewayHealthCooldown == 60.0
         assert conf.gatewayHealthMaxCooldown == 600.0
+        assert conf.gatewayAllowLocalUpstream is False
 
     def test_env_override(self):
         os.environ["GATEWAY_AUTO_CORRECT"] = "false"
@@ -469,6 +471,14 @@ class TestGatewayAutoCorrectConfig:
         assert conf.gatewayHealthCooldown == 15.0
         assert conf.gatewayHealthMaxCooldown == 120.0
 
+    def test_allow_local_upstream_env_override(self):
+        os.environ["GATEWAY_ALLOW_LOCAL_UPSTREAM"] = "true"
+        assert ConfigHandler().gatewayAllowLocalUpstream is True
+        os.environ["GATEWAY_ALLOW_LOCAL_UPSTREAM"] = "false"
+        from util.singleton import Singleton
+        Singleton._inst.clear()
+        assert ConfigHandler().gatewayAllowLocalUpstream is False
+
     def test_invalid_values_clamped(self):
         os.environ["GATEWAY_HEALTH_FAILURE_THRESHOLD"] = "0"
         os.environ["GATEWAY_HEALTH_COOLDOWN"] = "-5"
@@ -478,4 +488,3 @@ class TestGatewayAutoCorrectConfig:
         assert conf.gatewayHealthCooldown == 0.0
         # 冷却时间不能为负；上限配置 10 秒生效且不低于初始冷却（0）
         assert conf.gatewayHealthMaxCooldown == 10.0
-

@@ -31,6 +31,7 @@ from handler.configHandler import ConfigHandler
 from handler.logHandler import LogHandler
 from handler.proxyHandler import ProxyHandler
 from monitor.monitorStore import MonitorStore
+from helper.address import isLocalProxyAddress
 from helper.strategy import (
     STRATEGY_ALIASES,
     UnknownStrategyError,
@@ -643,6 +644,8 @@ class ProxyGateway(object):
         self.health_max_cooldown = max(
             float(self.conf.gatewayHealthMaxCooldown), self.health_cooldown
         )
+        # 默认禁止把本机/回环地址（127.0.0.1、::1、localhost）当作上游代理
+        self.allow_local_upstream = bool(self.conf.gatewayAllowLocalUpstream)
         self._health = {}
         self._health_lock = threading.Lock()
 
@@ -1655,15 +1658,21 @@ class ProxyGateway(object):
                 candidates.append((False, None))
 
         for use_https, use_source in candidates:
-            proxy = self.proxy_handler.get(
-                https=use_https,
-                strategy=strategy,
-                key="gateway:%s" % ("https" if use_https else "http"),
-                exclude=exclude,
-                source=use_source,
-            )
-            if proxy is not None:
-                return proxy
+            # 不允许本机地址时最多重试几次选路，防止自定义 handler 忽略 exclude_local
+            for _ in range(5):
+                proxy = self.proxy_handler.get(
+                    https=use_https,
+                    strategy=strategy,
+                    key="gateway:%s" % ("https" if use_https else "http"),
+                    exclude=exclude,
+                    source=use_source,
+                    exclude_local=not self.allow_local_upstream,
+                )
+                if proxy is None:
+                    break
+                if self.allow_local_upstream or not isLocalProxyAddress(proxy.proxy):
+                    return proxy
+                # 选到本机地址：丢弃并重新选择；宁可无代理可用也不使用本机地址
         return None
 
     def _fallbackSingleChain(self, https, strategy, exclude):

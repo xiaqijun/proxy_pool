@@ -270,6 +270,24 @@ WAF_CUSTOM_STATUS="418,403"
 - 响应已经开始发送后不会重试；客户端主动断开导致的错误不会记为代理失败。
 - 多级链失败时健康计数记在最后一跳（出口）；第一跳失败也可能使出口被计一次失败，这是保守启发式，成功后会立即恢复。
 
+## 不使用本机地址上游（`GATEWAY_ALLOW_LOCAL_UPSTREAM`）
+
+`GATEWAY_ALLOW_LOCAL_UPSTREAM` 默认 `False`。网关选路（单跳、多级链每一级、熔断后的单跳降级）都会过滤以下本机/回环地址，**宁可返回无可用代理（HTTP 502）也不回退使用本机地址**：
+
+- IPv4 `127.0.0.0/8`、IPv6 `::1`、IPv4-mapped `::ffff:127.0.0.0/104`；
+- 未指定地址 `0.0.0.0` / `::`；
+- 主机名 `localhost`、`*.localhost`（不做 DNS 解析）。
+
+机场节点（sing-box 本地入口）正是 `127.0.0.1:21001~21020`，因此即使机场节点在池中或 `GATEWAY_CHAIN_PREFER_AIRPORT=true`，网关也不会选用它们；`selectProxy` 会向 `ProxyHandler.get` 传 `exclude_local=True` 过滤，并在返回后再次校验，杜绝本机地址进入单跳或多级链。
+
+如需重新允许机场节点作为网关上游，显式设置：
+
+```dotenv
+GATEWAY_ALLOW_LOCAL_UPSTREAM=true
+```
+
+并重启服务。`GET /gateway` 的 `allow_local_upstream` 字段显示当前是否放行。注意：此策略只作用于网关选路，不修改 Redis 中已有代理；本机默认配置已关闭机场节点同步（`AIRPORT_ENABLED=False`，运行时无机场覆盖）且池中无 `127.0.0.1` 条目。
+
 ## 单次请求总时限（防止长时间挂起）
 
 客户端可在代理请求中附带内部请求头 `X-ProxyPool-Timeout: <秒>`（范围 0.2~300）为该次请求设置总时限；它**仅由网关读取**，转发前被移除，不会泄露给上游代理或目标站。MCP `fetch_url` 会自动附带该头（值为 `timeout - 0.5s`）。

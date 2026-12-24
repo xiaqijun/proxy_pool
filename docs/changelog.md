@@ -95,6 +95,11 @@
     - 多级链失败自动降级单跳：建链失败或上游错误状态后下一次尝试改用单跳（`GATEWAY_CHAIN_PREFER_AIRPORT=true` 时优先机场节点），不再把重试预算耗在坏组合上
     - 新增配置 `GATEWAY_AUTO_CORRECT`（默认 true）、`GATEWAY_HEALTH_FAILURE_THRESHOLD`（2）、`GATEWAY_HEALTH_COOLDOWN`（60）、`GATEWAY_HEALTH_MAX_COOLDOWN`（600）；`GET /gateway` 返回 `auto_correct` 配置；日志输出 `Auto-correct: ...` 便于排查
     - 新增 `tests/unit/test_gateway_auto_correct.py`，扩充 HTTP/CONNECT 转发、多级链、配置与 API 测试（总计 781 用例通过）；更新 README、`docs/gateway.md`、`docs/configuration.md`、`.env.example`
+24. **禁止把本机地址用作网关上游代理**; (2026-12-24)
+    - 新增 `helper/address.py`：识别 `127.0.0.0/8`、`::1`、IPv4-mapped 回环、`0.0.0.0`/`::`、`localhost`/`*.localhost`（含认证信息与 IPv6 方括号格式，不做 DNS 解析）
+    - 新增 `GATEWAY_ALLOW_LOCAL_UPSTREAM`（默认 `False`）：网关单跳、多级链每一级、熔断降级都拒绝本机/回环地址；`ProxyHandler.get(..., exclude_local=True)` 过滤后再选路，网关返回后再次校验并丢弃本机地址，宁可无可用代理（502）也不回退本机；`GET /gateway` 返回 `allow_local_upstream`
+    - 当前运行池已确认 0 个本机地址、机场节点未启用、sing-box 未运行；保留 `GATEWAY_ALLOW_LOCAL_UPSTREAM=True` 作为显式启用机场本地入口的开关
+    - 新增 `tests/unit/test_local_upstream_guard.py`（地址识别参数化、网关拒绝/显式放行、多级链不含本机、ProxyHandler 过滤），扩充 config/API 测试（总计 807 用例通过）；更新 README、`docs/gateway.md`、`docs/configuration.md`、`docs/airport.md`、`.env.example`
 
 ## 2.6.0 (2026-10-26)
 

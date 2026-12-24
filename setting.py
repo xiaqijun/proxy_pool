@@ -128,6 +128,10 @@ GATEWAY_HEALTH_COOLDOWN = 60
 # 熔断冷却时间上限（秒）
 GATEWAY_HEALTH_MAX_COOLDOWN = 600
 
+# 是否允许网关把本机/回环地址（127.0.0.1、::1、localhost，如机场 sing-box 的本地入口）当作上游代理。
+# 默认 False：所有本机地址都不会被选作代理，也不会参与多级链；宁可无代理可用也不回退到本机地址。
+GATEWAY_ALLOW_LOCAL_UPSTREAM = False
+
 # ############# gateway chain (multi-hop) config #################
 # 多级代理：客户端 -> 机场节点/代理1 -> 代理2 -> ... -> 目标。
 # 级数越多匿名性越强，但延迟和失败率也会上升。

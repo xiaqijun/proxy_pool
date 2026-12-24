@@ -264,6 +264,11 @@ class ConfigHandler(withMetaclass(Singleton)):
             configured = float(setting.GATEWAY_HEALTH_MAX_COOLDOWN)
         return max(configured, self.gatewayHealthCooldown)
 
+    @LazyProperty
+    def gatewayAllowLocalUpstream(self):
+        return _asBool(os.getenv("GATEWAY_ALLOW_LOCAL_UPSTREAM",
+                                 setting.GATEWAY_ALLOW_LOCAL_UPSTREAM))
+
     # ############# gateway chain config #################
     # 说明：以下属性支持运行时覆盖（前端保存于 MonitorStore），因此使用动态 @property
 

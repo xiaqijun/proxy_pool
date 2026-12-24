@@ -196,6 +196,7 @@ class TestGatewayInfo:
         assert data["chain"]["max"] >= 1
         assert data["chain"]["hop_strategies"] == []
         assert data["chain"]["hop_sources"] == []
+        assert data["allow_local_upstream"] is True
         auto_correct = data["auto_correct"]
         assert auto_correct["enabled"] is True
         assert auto_correct["failure_threshold"] == 2

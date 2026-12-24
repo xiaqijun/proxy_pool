@@ -58,6 +58,15 @@ def isolate_monitor(tmp_path, monkeypatch):
         MonitorStore().stop()
 
 
+@pytest.fixture(autouse=True)
+def allow_local_fake_upstreams(monkeypatch):
+    """
+    单元/集成测试的假上游服务都运行在 127.0.0.1；生产默认 GATEWAY_ALLOW_LOCAL_UPSTREAM=False。
+    需要验证“禁止本机上游”默认行为的测试自行 monkeypatch.setenv(..., "false")。
+    """
+    monkeypatch.setenv("GATEWAY_ALLOW_LOCAL_UPSTREAM", "true")
+
+
 # --------------- Proxy 工厂 ---------------
 
 @pytest.fixture
