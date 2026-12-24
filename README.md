@@ -5,7 +5,7 @@
   <p>
     <img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11-blue.svg" alt="Python" />
     <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" />
-    <img src="https://img.shields.io/badge/tests-768%20passed-brightgreen.svg" alt="Tests" />
+    <img src="https://img.shields.io/badge/tests-781%20passed-brightgreen.svg" alt="Tests" />
   </p>
 </div>
 
@@ -32,6 +32,7 @@
 | WAF 指纹管理 | 15 条内置 WAF 指纹；工作台/MCP 可在线新增、修改、停用指纹或覆盖内置规则并恢复默认，网关约 2 秒内热生效 |
 | 策略化 API | `random` 随机、`round_robin` 轮询、`weighted` 按成功率加权；支持协议/来源/HTTPS 过滤 |
 | 稳定代理网关 | 客户端固定配置一次 `host:port` 即可；WAF 拦截自动换代理重试；支持 SOCKS/TLS 加密代理上游 |
+| 网关自动纠错 | 失败出口代理连续 2 次失败即熔断冷却（指数退避、到期探测、成功恢复）；上游代理返回 407/502/503/504 时自动换线路重试；多级链失败后自动降级为单跳（优先机场节点） |
 | 多级代理链 | 客户端 -> 代理1 -> 代理2 -> ... -> 目标，级数可固定或随机；**逐级切换**：每级可独立配置策略与来源 |
 | 匿名化 | 机场节点优先作为第一级出口；转发时剥离 `X-Forwarded-For`、`Via` 等请求头 |
 | 监控工作台 | 代理池/网关/WAF 实时指标、趋势图、在线切换策略、代理列表管理 |
@@ -326,6 +327,7 @@ python proxyPool.py airport --check             # 启动 sing-box 校验节点�
 | 校验 | `HTTP_URL`、`HTTPS_URL`、`VERIFY_TIMEOUT`、`MAX_FAIL_COUNT`、`POOL_SIZE_MIN`、`PROXY_REGION` |
 | 策略 | `PROXY_STRATEGY`、`GATEWAY_STRATEGY` |
 | 网关 | `GATEWAY_ENABLED`、`GATEWAY_HOST`、`GATEWAY_PORT`、`GATEWAY_AUTH`、`GATEWAY_RETRY`、`GATEWAY_CONNECT_TIMEOUT`、`GATEWAY_HEADER_TIMEOUT` |
+| 网关自动纠错 | `GATEWAY_AUTO_CORRECT`、`GATEWAY_HEALTH_FAILURE_THRESHOLD`、`GATEWAY_HEALTH_COOLDOWN`、`GATEWAY_HEALTH_MAX_COOLDOWN` |
 | 多级代理 | `GATEWAY_CHAIN_ENABLED`、`GATEWAY_CHAIN_MAX`、`GATEWAY_CHAIN_RANDOM`、`GATEWAY_CHAIN_PREFER_AIRPORT`、`GATEWAY_CHAIN_HOP_STRATEGIES`、`GATEWAY_CHAIN_HOP_SOURCES`、`GATEWAY_STRIP_HEADERS` |
 | 机场节点 | `AIRPORT_ENABLED`、`AIRPORT_SUBSCRIPTION_URL`、`AIRPORT_SUBSCRIPTION_FILE`、`AIRPORT_SINGBOX_PATH`、`AIRPORT_BASE_PORT`、`AIRPORT_MAX_NODES`、`AIRPORT_REFRESH_HOURS` 等 |
 | WAF | `WAF_DETECT_ENABLED`、`WAF_SCORE_THRESHOLD`、`WAF_CUSTOM_HEADERS`、`WAF_CUSTOM_KEYWORDS`、`WAF_CUSTOM_STATUS` |
@@ -390,7 +392,7 @@ pytest tests/integration/ -m integration   # 集成测试（需真实 Redis）
 pytest                             # 全部测试
 ```
 
-当前测试规模：**768 个用例通过**（单元 + API）。
+当前测试规模：**781 个用例通过**（单元 + API）。
 
 ## 常见问题
 
@@ -401,6 +403,8 @@ pytest                             # 全部测试
 **订阅解析出 0 个节点？** 确认订阅格式（sing-box JSON / Clash YAML / base64 / 分享链接），可用 `python proxyPool.py airport --sync` 查看解析结果。
 
 **网关多级代理变慢/失败？** 降低 `GATEWAY_CHAIN_MAX`、关闭 `GATEWAY_CHAIN_RANDOM`，或调大 `GATEWAY_RETRY` / `GATEWAY_CONNECT_TIMEOUT`；也可通过 `GATEWAY_CHAIN_HOP_SOURCES` 让某几级固定使用更稳定的机场节点。
+
+**网关会自己修复失败线路吗？** 会。`GATEWAY_AUTO_CORRECT` 默认开启：同一出口代理连续失败 `GATEWAY_HEALTH_FAILURE_THRESHOLD`（默认 2）次后熔断 `GATEWAY_HEALTH_COOLDOWN`（默认 60 秒），之后每失败一次冷却翻倍，最长 `GATEWAY_HEALTH_MAX_COOLDOWN`（默认 600 秒）；冷却到期自动放行探测，成功后失败计数清零并恢复。HTTP 上游代理返回 `407/502/503/504` 时，若请求可重放则自动换代理重试（不算 WAF 拦截）；多级链建链失败后的下一次尝试自动降级为单跳，配置了 `GATEWAY_CHAIN_PREFER_AIRPORT` 时优先机场节点。运行日志会输出 `Auto-correct: ...`；可用 `/gateway` 返回的 `auto_correct` 查看当前配置。
 
 **为什么没有纯 HTTP 代理源？** 纯 HTTP 免费代理质量与匿名性较差，已移除；当前保留 HTTPS / SOCKS5 源。
 

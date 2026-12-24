@@ -196,6 +196,13 @@ class TestGatewayInfo:
         assert data["chain"]["max"] >= 1
         assert data["chain"]["hop_strategies"] == []
         assert data["chain"]["hop_sources"] == []
+        auto_correct = data["auto_correct"]
+        assert auto_correct["enabled"] is True
+        assert auto_correct["failure_threshold"] == 2
+        assert auto_correct["cooldown"] == 60.0
+        assert auto_correct["max_cooldown"] == 600.0
+        assert auto_correct["single_hop_fallback"] is True
+        assert auto_correct["retry_statuses"] == [407, 502, 503, 504]
 
 
 class TestPop:

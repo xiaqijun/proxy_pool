@@ -256,6 +256,14 @@ def getGateway():
         "retry": conf.gatewayRetry,
         "connect_timeout": conf.gatewayConnectTimeout,
         "header_timeout": conf.gatewayHeaderTimeout,
+        "auto_correct": {
+            "enabled": conf.gatewayAutoCorrect,
+            "failure_threshold": conf.gatewayHealthFailureThreshold,
+            "cooldown": conf.gatewayHealthCooldown,
+            "max_cooldown": conf.gatewayHealthMaxCooldown,
+            "single_hop_fallback": True,
+            "retry_statuses": [407, 502, 503, 504],
+        },
         "chain": {
             "enabled": conf.gatewayChainEnabled,
             "max": conf.gatewayChainMax,

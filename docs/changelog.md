@@ -89,6 +89,12 @@
     - 网关新增单请求总时限：内部请求头 `X-ProxyPool-Timeout`（转发前移除），读取响应头/上游握手的单次超时按总预算与重试次数分摊（`min(GATEWAY_HEADER_TIMEOUT, 总时限×0.9/重试次数)`），总超时返回 `504 Gateway Timeout` + `X-ProxyPool-Error: gateway-timeout` 并记录指标；已开始响应则直接关闭连接
     - MCP `fetch_url`：`timeout` 作为整次调用总时限（自动附带 `X-ProxyPool-Timeout: timeout-0.5s`），`strategy` 经网关时通过 `Proxy-Authorization` 临时切换（如 `weighted`）；超时/上游失败返回结构化 `error_type`（`timeout` / `no_proxy` / `upstream_error` 等）与 `retryable`
     - 新增 `tests/unit/test_region.py`、`test_gateway_deadline.py`，扩充网关转发、MCP、配置测试（总计 768 用例通过）；更新 README、MCP/网关/配置文档与 `.env.example`
+23. **网关自动纠错**; (2026-12-24)
+    - 运行时代理健康表：同一出口代理连续失败达到阈值后熔断并跳过选路，冷却时间从 60s 起指数退避至 600s，到期自动探测，成功后清零恢复；全部候选熔断时允许半开探测避免整池假死
+    - 上游网关错误状态自动换线：可重放请求遇到代理返回 `407/502/503/504` 时不直接透传，自动换代理/链重试并跳过 WAF 误判，指标 `retries` 包含自动重试次数
+    - 多级链失败自动降级单跳：建链失败或上游错误状态后下一次尝试改用单跳（`GATEWAY_CHAIN_PREFER_AIRPORT=true` 时优先机场节点），不再把重试预算耗在坏组合上
+    - 新增配置 `GATEWAY_AUTO_CORRECT`（默认 true）、`GATEWAY_HEALTH_FAILURE_THRESHOLD`（2）、`GATEWAY_HEALTH_COOLDOWN`（60）、`GATEWAY_HEALTH_MAX_COOLDOWN`（600）；`GET /gateway` 返回 `auto_correct` 配置；日志输出 `Auto-correct: ...` 便于排查
+    - 新增 `tests/unit/test_gateway_auto_correct.py`，扩充 HTTP/CONNECT 转发、多级链、配置与 API 测试（总计 781 用例通过）；更新 README、`docs/gateway.md`、`docs/configuration.md`、`.env.example`
 
 ## 2.6.0 (2026-10-26)
 

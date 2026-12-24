@@ -77,6 +77,15 @@ class FakeUpstreamProxy(object):
                     b"Connection: close\r\n\r\n" + body
                 )
                 await writer.drain()
+            elif self.mode == "bad502":
+                body = b"Bad Gateway from upstream proxy"
+                writer.write(
+                    b"HTTP/1.1 502 Bad Gateway\r\n"
+                    b"Content-Type: text/plain\r\n"
+                    b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+                    b"Connection: close\r\n\r\n" + body
+                )
+                await writer.drain()
             else:
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
@@ -517,6 +526,69 @@ async def _test_request_budget_timeout_returns_504():
         await upstream.close()
 
 
+async def _test_upstream_502_auto_retry_switches_proxy():
+    """自动纠错：上游代理返回 502 时自动换一个代理重试，客户端直接拿到 200"""
+    bad = await FakeUpstreamProxy("bad502").start()
+    good = await FakeUpstreamProxy("http").start()
+    bad_proxy = "127.0.0.1:%d" % bad.port
+    good_proxy = "127.0.0.1:%d" % good.port
+    gateway, server, gateway_port = await _start_gateway(
+        proxies=[Proxy(bad_proxy), Proxy(good_proxy)], retry=2,
+    )
+    gateway.recordGateway = MagicMock()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", gateway_port)
+        writer.write(
+            b"GET http://example.com/recover HTTP/1.1\r\nHost: example.com\r\n\r\n"
+        )
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), timeout=4)
+        assert response.startswith(b"HTTP/1.1 200 OK"), response[:200]
+        assert response.endswith(b"ok")
+        assert bad.received and good.received
+        assert bad.received[0].startswith(b"GET http://example.com/recover")
+        assert good.received[0].startswith(b"GET http://example.com/recover")
+        # 失败计数 +1；尚未达到默认阈值 2，因此还没有熔断
+        assert gateway._health[bad_proxy]["failures"] == 1
+        assert gateway._health[bad_proxy]["cooldown_until"] == 0.0
+        # 只记录最终成功结果一次，重试次数包含自动纠错的一次换线
+        assert gateway.recordGateway.call_count == 1
+        args = gateway.recordGateway.call_args.args
+        assert args[1] == good_proxy
+        assert args[2] == 200 and args[3] is True and args[4] == 1
+        writer.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+        await bad.close()
+        await good.close()
+
+
+async def _test_upstream_502_not_retried_when_auto_correct_disabled():
+    bad = await FakeUpstreamProxy("bad502").start()
+    good = await FakeUpstreamProxy("http").start()
+    gateway, server, gateway_port = await _start_gateway(
+        proxies=[Proxy("127.0.0.1:%d" % bad.port), Proxy("127.0.0.1:%d" % good.port)],
+        retry=2, waf_enabled=False,
+    )
+    gateway.auto_correct_enabled = False
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", gateway_port)
+        writer.write(b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), timeout=4)
+        assert response.startswith(b"HTTP/1.1 502 Bad Gateway")
+        assert b"Bad Gateway from upstream proxy" in response
+        assert bad.received and not good.received
+        assert gateway._health == {}
+        writer.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+        await bad.close()
+        await good.close()
+
+
 def test_http_forward():
     asyncio.run(_test_http_forward())
 
@@ -571,3 +643,11 @@ def test_internal_timeout_header_stripped():
 
 def test_request_budget_timeout_returns_504():
     asyncio.run(_test_request_budget_timeout_returns_504())
+
+
+def test_upstream_502_auto_retry_switches_proxy():
+    asyncio.run(_test_upstream_502_auto_retry_switches_proxy())
+
+
+def test_upstream_502_not_retried_when_auto_correct_disabled():
+    asyncio.run(_test_upstream_502_not_retried_when_auto_correct_disabled())

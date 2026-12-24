@@ -116,6 +116,18 @@ GATEWAY_CONNECT_TIMEOUT = 10
 # 读取请求头/上游 CONNECT 响应的超时时间（秒）
 GATEWAY_HEADER_TIMEOUT = 30
 
+# 网关自动纠错：失败代理熔断剔除、上游网关错误状态自动换线、多级链失败后降级单跳
+GATEWAY_AUTO_CORRECT = True
+
+# 同一出口代理连续失败多少次后进入熔断冷却
+GATEWAY_HEALTH_FAILURE_THRESHOLD = 2
+
+# 首次熔断冷却时间（秒），冷却结束仍失败则翻倍
+GATEWAY_HEALTH_COOLDOWN = 60
+
+# 熔断冷却时间上限（秒）
+GATEWAY_HEALTH_MAX_COOLDOWN = 600
+
 # ############# gateway chain (multi-hop) config #################
 # 多级代理：客户端 -> 机场节点/代理1 -> 代理2 -> ... -> 目标。
 # 级数越多匿名性越强，但延迟和失败率也会上升。

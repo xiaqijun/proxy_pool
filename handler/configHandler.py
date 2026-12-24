@@ -241,6 +241,29 @@ class ConfigHandler(withMetaclass(Singleton)):
     def gatewayHeaderTimeout(self):
         return float(os.getenv("GATEWAY_HEADER_TIMEOUT", setting.GATEWAY_HEADER_TIMEOUT))
 
+    @LazyProperty
+    def gatewayAutoCorrect(self):
+        return _asBool(os.getenv("GATEWAY_AUTO_CORRECT", setting.GATEWAY_AUTO_CORRECT))
+
+    @LazyProperty
+    def gatewayHealthFailureThreshold(self):
+        return max(int(os.getenv("GATEWAY_HEALTH_FAILURE_THRESHOLD",
+                                 setting.GATEWAY_HEALTH_FAILURE_THRESHOLD)), 1)
+
+    @LazyProperty
+    def gatewayHealthCooldown(self):
+        return max(float(os.getenv("GATEWAY_HEALTH_COOLDOWN",
+                                   setting.GATEWAY_HEALTH_COOLDOWN)), 0.0)
+
+    @LazyProperty
+    def gatewayHealthMaxCooldown(self):
+        try:
+            configured = float(os.getenv("GATEWAY_HEALTH_MAX_COOLDOWN",
+                                         setting.GATEWAY_HEALTH_MAX_COOLDOWN))
+        except (TypeError, ValueError):
+            configured = float(setting.GATEWAY_HEALTH_MAX_COOLDOWN)
+        return max(configured, self.gatewayHealthCooldown)
+
     # ############# gateway chain config #################
     # 说明：以下属性支持运行时覆盖（前端保存于 MonitorStore），因此使用动态 @property
 
@@ -482,4 +505,3 @@ class ConfigHandler(withMetaclass(Singleton)):
             return max(int(os.getenv("MCP_FETCH_MAX_BYTES", setting.MCP_FETCH_MAX_BYTES)), 256)
         except (TypeError, ValueError):
             return 65536
-

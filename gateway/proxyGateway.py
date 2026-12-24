@@ -22,6 +22,7 @@ import json
 import random
 import ssl
 import struct
+import threading
 import time
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -46,6 +47,8 @@ _REQUEST_DEADLINE = ContextVar("proxy_gateway_deadline", default=None)
 _REQUEST_BUDGET = ContextVar("proxy_gateway_budget", default=None)
 _REQUEST_STATE = ContextVar("proxy_gateway_state", default=None)
 INTERNAL_TIMEOUT_HEADER = "x-proxypool-timeout"
+# 上游代理自身返回的这些状态通常表示代理异常，换一条线路重试而不是直接透传给客户端
+UPSTREAM_BAD_STATUSES = frozenset((407, 502, 503, 504))
 
 CONNECT_ESTABLISHED_HEAD = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 
@@ -633,6 +636,15 @@ class ProxyGateway(object):
         self.header_timeout = float(
             header_timeout if header_timeout is not None else self.conf.gatewayHeaderTimeout
         )
+        # 自动纠错：运行时代理健康表（连续失败 → 熔断冷却 → 到期探测恢复）
+        self.auto_correct_enabled = bool(self.conf.gatewayAutoCorrect)
+        self.health_failure_threshold = max(int(self.conf.gatewayHealthFailureThreshold), 1)
+        self.health_cooldown = max(float(self.conf.gatewayHealthCooldown), 0.0)
+        self.health_max_cooldown = max(
+            float(self.conf.gatewayHealthMaxCooldown), self.health_cooldown
+        )
+        self._health = {}
+        self._health_lock = threading.Lock()
 
         # 多级代理链配置：关闭时等价于单级代理
         self.chain_enabled = bool(self.conf.gatewayChainEnabled)
@@ -839,6 +851,74 @@ class ProxyGateway(object):
             value = min(value, max(remaining, 0.05))
         return max(value, 0.05)
 
+    # ############# auto correction: runtime proxy health #############
+    def _markProxyFailure(self, proxy, error=""):
+        """记录一次出口代理失败；达到阈值后熔断，冷却到期后允许再次探测"""
+        if not getattr(self, "auto_correct_enabled", False):
+            return
+        key = str(getattr(proxy, "proxy", proxy) or "").strip()
+        if not key:
+            return
+        now = time.monotonic()
+        message = None
+        with self._health_lock:
+            state = self._health.get(key)
+            if state is None:
+                state = {"failures": 0, "cooldown_until": 0.0, "cooldown": 0.0, "last_error": ""}
+                self._health[key] = state
+            state["failures"] += 1
+            state["last_error"] = str(error or "")[:200]
+            if (self.health_cooldown > 0
+                    and state["failures"] >= self.health_failure_threshold
+                    and now >= state["cooldown_until"]):
+                previous = float(state["cooldown"])
+                cooldown = (min(previous * 2.0, self.health_max_cooldown)
+                            if previous > 0 else self.health_cooldown)
+                state["cooldown"] = cooldown
+                state["cooldown_until"] = now + cooldown
+                message = (
+                    "Auto-correct: quarantine %s for %.0fs "
+                    "(consecutive failures=%d, last error=%s)" % (
+                        maskProxy(key), cooldown, state["failures"], state["last_error"])
+                )
+            if len(self._health) > 4096:
+                self._health = {
+                    name: item for name, item in self._health.items()
+                    if item["cooldown_until"] > now or item["failures"] > 0
+                }
+        if message:
+            self.log.warning(message)
+
+    def _markProxySuccess(self, proxy):
+        """出口代理成功：清零连续失败并解除熔断/回退冷却"""
+        if not getattr(self, "auto_correct_enabled", False):
+            return
+        key = str(getattr(proxy, "proxy", proxy) or "").strip()
+        if not key:
+            return
+        recovered = False
+        with self._health_lock:
+            state = self._health.get(key)
+            if state is not None and (state["failures"] > 0 or state["cooldown_until"] > 0):
+                recovered = True
+                state["failures"] = 0
+                state["cooldown_until"] = 0.0
+                state["cooldown"] = 0.0
+                state["last_error"] = ""
+        if recovered:
+            self.log.info("Auto-correct: %s recovered" % maskProxy(key))
+
+    def _quarantinedAddresses(self):
+        """当前处于熔断冷却期的出口代理地址集合"""
+        if not getattr(self, "auto_correct_enabled", False):
+            return set()
+        now = time.monotonic()
+        with self._health_lock:
+            return {
+                key for key, state in self._health.items()
+                if state["cooldown_until"] > now
+            }
+
     async def handleClient(self, reader, writer):
         peer = writer.get_extra_info("peername")
         # 每个请求入口检查前端保存的运行时链路配置（2 秒缓存，开销极小）
@@ -959,11 +1039,15 @@ class ProxyGateway(object):
         last_proxy = ""
         waf_hits = []
         waf_retry_count = 0
+        auto_retry_count = 0
+        fallback_single = False
 
         for attempt in range(self.retry):
             if pending_chain is not None:
                 chain = pending_chain
                 pending_chain = None
+            elif fallback_single:
+                chain = self._fallbackSingleChain(False, strategy, excluded)
             else:
                 chain = self.selectChain(https=False, strategy=strategy, exclude=excluded)
             if not chain:
@@ -972,6 +1056,7 @@ class ProxyGateway(object):
                 excluded.add(hop.proxy)
             chain_label = chainLabel(chain)
             last_proxy = chain_label
+            exit_proxy = chain[-1]
 
             upstream_reader = None
             upstream_writer = None
@@ -1004,6 +1089,12 @@ class ProxyGateway(object):
                     if upstream_writer is not None:
                         self.closeWriter(upstream_writer)
                     self.log.warning("Connect chain %s failed: %s" % (chain_label, error))
+                    self._markProxyFailure(exit_proxy, error)
+                    if self.auto_correct_enabled and not fallback_single:
+                        fallback_single = True
+                        self.log.warning(
+                            "Auto-correct: chain %s failed, fallback to single hop" % chain_label
+                        )
                     continue
             else:
                 proxy = chain[0]
@@ -1030,6 +1121,7 @@ class ProxyGateway(object):
                 except Exception as error:
                     last_error = error
                     self.log.warning("Connect upstream %s failed: %s" % (chain_label, error))
+                    self._markProxyFailure(exit_proxy, error)
                     continue
 
             body_task = None
@@ -1060,7 +1152,25 @@ class ProxyGateway(object):
 
                 waf_result = NO_WAF
                 prefix = b""
-                if self.waf_enabled:
+                upstream_bad = False
+                if (self.auto_correct_enabled and status in UPSTREAM_BAD_STATUSES
+                        and replay_body is not None):
+                    upstream_bad = True
+                    self._markProxyFailure(exit_proxy, "upstream status %s" % status)
+                    if attempt + 1 < self.retry:
+                        auto_retry_count += 1
+                        if len(chain) > 1 and not fallback_single:
+                            fallback_single = True
+                        self.log.warning(
+                            "Auto-correct: upstream returned %s via %s, retry %s/%s: %s" % (
+                                status, chain_label, attempt + 1, self.retry, target)
+                        )
+                        last_error = "upstream status %s" % status
+                        continue
+                if upstream_bad:
+                    # 重试预算已用尽：返回代理错误响应，但不再对它做 WAF 检测
+                    pass
+                elif self.waf_enabled:
                     prefix = await self.readWafBodyPrefix(
                         upstream_reader, status, request_head, response_headers
                     )
@@ -1106,14 +1216,18 @@ class ProxyGateway(object):
                         )
                     )
                     response_head = addWafHeaders(response_head, waf_result)
-                else:
+                elif not upstream_bad:
                     self.log.info("%s %s %s -> %s" % (
                         peer, request_head.method, target, chain_label))
 
+                if not upstream_bad:
+                    self._markProxySuccess(exit_proxy)
                 latency_ms = int((time.monotonic() - started_at) * 1000)
                 self.recordGateway(
-                    target, chain_label, status, not waf_result.matched,
-                    waf_retry_count, waf_hits, latency_ms, waf_result.matched,
+                    target, chain_label, status,
+                    (not waf_result.matched) and not upstream_bad,
+                    waf_retry_count + auto_retry_count, waf_hits, latency_ms,
+                    waf_result.matched,
                 )
 
                 response_started = True
@@ -1136,6 +1250,7 @@ class ProxyGateway(object):
                 if body_started or response_started:
                     # 请求体已被消费或响应已经开始返回，不能安全重试
                     break
+                self._markProxyFailure(exit_proxy, error)
             finally:
                 if body_task is not None:
                     if not body_task.done():
@@ -1148,7 +1263,7 @@ class ProxyGateway(object):
                 peer, request_head.method, last_error))
             latency_ms = int((time.monotonic() - started_at) * 1000)
             self.recordGateway(
-                target, last_proxy, 502, False, waf_retry_count,
+                target, last_proxy, 502, False, waf_retry_count + auto_retry_count,
                 waf_hits, latency_ms, False,
             )
             await self.sendError(client_writer, 502, "Bad Gateway")
@@ -1347,15 +1462,20 @@ class ProxyGateway(object):
         excluded = set()
         last_error = None
         last_proxy = ""
+        fallback_single = False
 
         for _ in range(self.retry):
-            chain = self.selectChain(https=True, strategy=strategy, exclude=excluded)
+            if fallback_single:
+                chain = self._fallbackSingleChain(True, strategy, excluded)
+            else:
+                chain = self.selectChain(https=True, strategy=strategy, exclude=excluded)
             if not chain:
                 break
             for hop in chain:
                 excluded.add(hop.proxy)
             chain_label = chainLabel(chain)
             last_proxy = chain_label
+            exit_proxy = chain[-1]
 
             # 多级代理链：逐级建链后由链尾 hop 连接目标
             if len(chain) > 1:
@@ -1367,6 +1487,12 @@ class ProxyGateway(object):
                 except Exception as error:
                     last_error = error
                     self.log.warning("Connect chain %s failed: %s" % (chain_label, error))
+                    self._markProxyFailure(exit_proxy, error)
+                    if self.auto_correct_enabled and not fallback_single:
+                        fallback_single = True
+                        self.log.warning(
+                            "Auto-correct: chain %s failed, fallback to single hop" % chain_label
+                        )
                     continue
 
                 try:
@@ -1379,6 +1505,7 @@ class ProxyGateway(object):
                     break
 
                 latency_ms = int((time.monotonic() - started_at) * 1000)
+                self._markProxySuccess(exit_proxy)
                 self.recordGateway(target, chain_label, 200, True, 0, [], latency_ms, False)
                 self.log.info("%s CONNECT %s -> %s" % (peer, target, chain_label))
                 try:
@@ -1403,6 +1530,7 @@ class ProxyGateway(object):
                     last_error = error
                     self.log.warning("SOCKS connect upstream %s failed: %s" % (
                         chain_label, error))
+                    self._markProxyFailure(exit_proxy, error)
                     continue
 
                 try:
@@ -1415,6 +1543,7 @@ class ProxyGateway(object):
                     break
 
                 latency_ms = int((time.monotonic() - started_at) * 1000)
+                self._markProxySuccess(exit_proxy)
                 self.recordGateway(target, chain_label, 200, True, 0, [], latency_ms, False)
                 self.log.info("%s CONNECT %s -> %s (socks%s)" % (
                     peer, target, chain_label, socks_version))
@@ -1433,6 +1562,7 @@ class ProxyGateway(object):
             except Exception as error:
                 last_error = error
                 self.log.warning("Connect upstream %s failed: %s" % (chain_label, error))
+                self._markProxyFailure(exit_proxy, error)
                 continue
 
             try:
@@ -1445,6 +1575,7 @@ class ProxyGateway(object):
                 last_error = error
                 self.log.warning("CONNECT upstream %s failed: %s" % (chain_label, error))
                 self.closeWriter(upstream_writer)
+                self._markProxyFailure(exit_proxy, error)
                 continue
 
             try:
@@ -1454,6 +1585,7 @@ class ProxyGateway(object):
                 self.log.warning("Invalid CONNECT response from %s: %s" % (
                     chain_label, error))
                 self.closeWriter(upstream_writer)
+                self._markProxyFailure(exit_proxy, error)
                 continue
 
             status_parts = status_line.split(" ", 2)
@@ -1465,6 +1597,7 @@ class ProxyGateway(object):
                 last_error = "upstream status %s" % status
                 self.log.warning("CONNECT upstream %s returned %s" % (chain_label, status))
                 self.closeWriter(upstream_writer)
+                self._markProxyFailure(exit_proxy, last_error)
                 continue
 
             try:
@@ -1476,6 +1609,7 @@ class ProxyGateway(object):
                 break
 
             latency_ms = int((time.monotonic() - started_at) * 1000)
+            self._markProxySuccess(exit_proxy)
             self.recordGateway(target, chain_label, 200, True, 0, [], latency_ms, False)
             self.log.info("%s CONNECT %s -> %s" % (peer, target, chain_label))
             try:
@@ -1501,6 +1635,17 @@ class ProxyGateway(object):
         则回退到全部代理，避免 HTTPS 场景完全不可用。
         source 非空时先按来源过滤（如机场节点），取不到再回退到全部代理。
         """
+        excluded = set(exclude or ())
+        quarantined = self._quarantinedAddresses()
+        if quarantined and quarantined - excluded:
+            proxy = self._selectProxyRaw(https, strategy, excluded | quarantined, source)
+            if proxy is not None:
+                return proxy
+            # 所有候选都在熔断冷却中：忽略熔断状态进行半开探测，避免整池“假死”无法恢复
+        return self._selectProxyRaw(https, strategy, excluded, source)
+
+    def _selectProxyRaw(self, https, strategy, exclude=None, source=None):
+        """不做健康熔断过滤的实际选路（由 selectProxy 调用）"""
         candidates = [(https, source)]
         if source:
             candidates.append((https, None))
@@ -1520,6 +1665,14 @@ class ProxyGateway(object):
             if proxy is not None:
                 return proxy
         return None
+
+    def _fallbackSingleChain(self, https, strategy, exclude):
+        """多级链失败后降级为单跳：优先机场节点（如配置了优先机场），否则任意可用代理"""
+        source = AIRPORT_SOURCE if self.chain_prefer_airport else None
+        proxy = self.selectProxy(
+            https=https, strategy=strategy, exclude=exclude, source=source
+        )
+        return [proxy] if proxy is not None else []
 
     def chainHopStrategy(self, index, strategy):
         """

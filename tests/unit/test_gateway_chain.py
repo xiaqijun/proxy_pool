@@ -1013,6 +1013,7 @@ async def _test_chain_failure_retries_next_chain():
         [Proxy(bad1), Proxy(bad2), _proxy(hop1.port), _proxy(hop2.port)],
         retry=2, chain_max=2,
     )
+    gateway.auto_correct_enabled = False
     try:
         response = await _roundtrip(
             gateway_port,
@@ -1030,6 +1031,34 @@ async def _test_chain_failure_retries_next_chain():
         await _closeGateway(server)
         await hop1.close()
         await hop2.close()
+
+
+async def _test_chain_failure_falls_back_to_single_hop():
+    """自动纠错：首条链连接失败后，下一次尝试降级为单跳而不是继续选两级链"""
+    hop = await FakeHttpProxy().start()
+    bad1 = "127.0.0.1:%d" % _closedPort()
+    bad2 = "127.0.0.1:%d" % _closedPort()
+    gateway, server, gateway_port = await _startGateway(
+        [Proxy(bad1), Proxy(bad2), _proxy(hop.port)],
+        retry=2, chain_max=2,
+    )
+    try:
+        response = await _roundtrip(
+            gateway_port,
+            b"GET http://example.com/fallback-single HTTP/1.1\r\nHost: example.com\r\n\r\n",
+        )
+        assert response.startswith(b"HTTP/1.1 200 OK")
+        assert response.endswith(b"ok")
+        calls = gateway.proxy_handler.get.call_args_list
+        # 第一次选了两级链（bad1、bad2），失败后第二次只选一个代理（hop）
+        assert len(calls) == 3
+        assert calls[2].kwargs["exclude"] == {bad1, bad2}
+        assert hop.received
+        assert gateway._health[bad2]["failures"] == 1
+        assert gateway._health[bad2]["cooldown_until"] == 0.0
+    finally:
+        await _closeGateway(server)
+        await hop.close()
 
 
 async def _test_chain_waf_retry_reselects_chain():
@@ -1321,6 +1350,10 @@ def test_http_chain_socks5_to_socks5():
 
 def test_chain_failure_retries_next_chain():
     asyncio.run(_test_chain_failure_retries_next_chain())
+
+
+def test_chain_failure_falls_back_to_single_hop():
+    asyncio.run(_test_chain_failure_falls_back_to_single_hop())
 
 
 def test_chain_waf_retry_reselects_chain():
